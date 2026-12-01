@@ -1,0 +1,4 @@
+textual>=0.80.0
+yt-dlp>=2024.10.0
+requests>=2.31.0
+pillow>=10.0.0; sys_platform != "linux" or platform_machine == "x86_64"

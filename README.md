@@ -58,6 +58,28 @@
 
 ---
 
+## 💻 Pawtify CLI (Terminal Client)
+
+Prefer listening right from your terminal? **Pawtify CLI** brings the same privacy-first, AMOLED dark experience to **Termux (Android)**, **Linux**, **macOS**, and **Windows**—powered by `Textual`, `mpv`, and `yt-dlp`.
+
+### Key Features
+
+- **🖤 AMOLED Textual TUI:** Distraction-free dark terminal interface with Home, Search, Library, Settings, Mini-Player, and Fullscreen Player views.
+- **🖼️ ANSI Half-Block Album Art:** Crisp in-terminal cover art rendered with true-color Unicode half-blocks (`Pillow`).
+- **🎤 Synced Lyrics (LRCLIB):** Live time-synced lyrics directly inside the fullscreen player view.
+- **〰️ Wavy Seek Scrubber:** Animated interactive playback bar with click-to-seek, speed control, shuffle, repeat, and volume slider.
+- **💾 Local Library & Backups:** Privacy-first local persistence in `~/.pawtify/` (`library.json` and timestamped JSON exports in `~/.pawtify/backups/`).
+
+### Quick Install (Termux / Linux / macOS)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/pawjects/Pawtify/main/cli/install.sh | bash
+```
+
+Once installed, launch Pawtify from any directory with `pawtify`. For manual setup, Windows (PowerShell) instructions, and keyboard shortcuts, see [`cli/setup_guide.md`](cli/setup_guide.md).
+
+---
+
 ## 🛠️ Scripts & Commands
 
 | Command | Purpose |
@@ -99,6 +121,11 @@ CMD ["npm", "start"]
 
 ```
 Pawtify/
+├── cli/                        # Terminal music client (Python / Textual)
+│   ├── install.sh              # One-line cross-platform CLI installer
+│   ├── pawtify.py              # Textual TUI, mpv IPC player & LRCLIB lyrics
+│   ├── requirements.txt        # Python dependencies for Pawtify CLI
+│   └── setup_guide.md          # Platform setup instructions & keybindings
 ├── client/                     # Frontend client (Vanilla ES6 Modules)
 │   ├── assets/                 # High-resolution logos, PWA icons, masks
 │   ├── src/
