@@ -2,16 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Essential Network & Audio Permissions -->
+    <!-- Essential Network Permissions -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- Foreground Service permissions for Media Playback -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-
-    <!-- Android 13+ (API 33+) Notification runtime permission -->
+    <!-- Android 13+ (API 33+) Notification runtime permission (requested only when prompted) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
@@ -45,12 +40,6 @@
                 <data android:scheme="https" android:host="pawtify-meow.vercel.app" />
             </intent-filter>
         </activity>
-
-        <service
-            android:name=".MediaPlaybackService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />
 
     </application>
 

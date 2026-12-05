@@ -3,13 +3,10 @@ package meow.pawtify.pawjects
 import android.Manifest
 import android.animation.ObjectAnimator
 import android.annotation.SuppressLint
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.content.BroadcastReceiver
-import android.content.Context
+import android.app.PendingIntent
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
@@ -28,6 +25,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.animation.doOnEnd
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
@@ -35,36 +33,30 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 
 /**
- * Main Activity wrapping the hosted Pawtify PWA inside an optimized Android WebView.
+ * Main Activity hosting the Pawtify web application inside an edge-to-edge Android WebView.
  *
- * Implements:
- * 1. Native AndroidX SplashScreen with a smooth 500ms alpha fade-out transition.
- * 2. True edge-to-edge layout with transparent navigation bar and 0 bottom padding gap.
- * 3. Bulletproof JavaScript playback observer that reliably detects mediaSession state
- *    and launches the Foreground Service.
- * 4. Precise Media Controls via direct JavaScript evaluation (NO KeyEvents).
+ * Lets the web application render and manage its own playback controls natively without
+ * forcing persistent media notifications or native notification control buttons.
+ * Notifications and runtime notification permissions are only triggered when explicitly prompted.
  */
 class MainActivity : AppCompatActivity() {
 
     companion object {
         const val TARGET_WEB_URL = "https://pawtify-meow.vercel.app/"
+        private const val NOTIFICATION_CHANNEL_ID = "pawtify_prompted_notifications"
+        private const val PROMPTED_NOTIFICATION_ID = 2001
     }
 
     private lateinit var webView: BackgroundWebView
-
-    // Broadcast receiver to route Media Actions from MediaPlaybackService into the WebView
-    private val mediaActionReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == MediaPlaybackService.ACTION_BROADCAST_MEDIA_KEY) {
-                val action = intent.getStringExtra(MediaPlaybackService.EXTRA_ACTION) ?: ""
-                dispatchMediaActionToWebView(action)
-            }
-        }
-    }
+    private var pendingNotification: Pair<String, String>? = null
 
     private val requestNotificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
-            // Handled passively; notification is shown when playback begins
+            val pending = pendingNotification
+            pendingNotification = null
+            if (isGranted && pending != null) {
+                postStandardNotification(pending.first, pending.second)
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,10 +101,6 @@ class MainActivity : AppCompatActivity() {
         setupEdgeToEdgeInsets()
         setupWebView()
         setupBackNavigation()
-        setupMediaActionListener()
-
-        createNotificationChannel()
-        checkAndRequestNotificationPermission()
 
         handleIncomingIntent(intent)
     }
@@ -148,7 +136,7 @@ class MainActivity : AppCompatActivity() {
             val insets = windowInsets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            // Crucial: Bottom padding set specifically to 0 to eliminate any navigation bar gap
+            // Bottom padding is 0 so the web app controls sit flush above the transparent nav bar
             view.setPadding(insets.left, insets.top, insets.right, 0)
             windowInsets
         }
@@ -168,10 +156,9 @@ class MainActivity : AppCompatActivity() {
         webView.isVerticalScrollBarEnabled = false
         webView.isHorizontalScrollBarEnabled = false
 
-        // Bridge registration
+        // Lightweight bridge for explicit on-demand actions (no forced media notifications)
         webView.addJavascriptInterface(WebAppInterface(this), "AndroidBridge")
 
-        // Clean WebViewClient without native progress spinners; webapp's skeleton loader handles UX
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 return false
@@ -179,8 +166,17 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                // Inject real-time passive observer
-                injectMediaSessionObserver()
+                view?.evaluateJavascript(
+                    """
+                    (function() {
+                        window.isAndroidContainer = true;
+                        if (typeof window.onAndroidReady === 'function') {
+                            try { window.onAndroidReady(); } catch (e) {}
+                        }
+                    })();
+                    """.trimIndent(),
+                    null
+                )
             }
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -193,156 +189,6 @@ class MainActivity : AppCompatActivity() {
                 return super.onConsoleMessage(consoleMessage)
             }
         }
-    }
-
-    /**
-     * Dispatches media actions directly to the WebView via JavaScript evaluation.
-     * Absolutely NO KeyEvents are dispatched, preventing accidental clicks on focused DOM elements.
-     */
-    private fun dispatchMediaActionToWebView(action: String) {
-        val jsScript = when (action) {
-            MediaPlaybackService.ACTION_PLAY -> """
-                (function() {
-                    try {
-                        if (window.onAndroidPlay) { window.onAndroidPlay(); }
-                        else if (window.onAndroidPlayPause) { window.onAndroidPlayPause(); }
-                        else { document.querySelector('video, audio')?.play(); }
-                    } catch (e) {}
-                })();
-            """.trimIndent()
-
-            MediaPlaybackService.ACTION_PAUSE -> """
-                (function() {
-                    try {
-                        if (window.onAndroidPause) { window.onAndroidPause(); }
-                        else if (window.onAndroidPlayPause) { window.onAndroidPlayPause(); }
-                        else { document.querySelector('video, audio')?.pause(); }
-                    } catch (e) {}
-                })();
-            """.trimIndent()
-
-            MediaPlaybackService.ACTION_TOGGLE -> """
-                (function() {
-                    try {
-                        if (window.onAndroidPlayPause) { window.onAndroidPlayPause(); }
-                        else {
-                            var media = document.querySelector('video, audio');
-                            if (media) {
-                                if (media.paused) media.play(); else media.pause();
-                            }
-                        }
-                    } catch (e) {}
-                })();
-            """.trimIndent()
-
-            MediaPlaybackService.ACTION_NEXT -> """
-                (function() {
-                    try {
-                        if (window.onAndroidNext) { window.onAndroidNext(); }
-                    } catch (e) {}
-                })();
-            """.trimIndent()
-
-            MediaPlaybackService.ACTION_PREVIOUS -> """
-                (function() {
-                    try {
-                        if (window.onAndroidPrevious) { window.onAndroidPrevious(); }
-                    } catch (e) {}
-                })();
-            """.trimIndent()
-
-            else -> null
-        }
-
-        if (jsScript != null) {
-            webView.post {
-                webView.evaluateJavascript(jsScript, null)
-            }
-        }
-    }
-
-    private fun setupMediaActionListener() {
-        // Direct listener callback from MediaPlaybackService
-        MediaPlaybackService.mediaActionListener = { action ->
-            dispatchMediaActionToWebView(action)
-        }
-
-        // Broadcast receiver for inter-process or detached events
-        val filter = IntentFilter(MediaPlaybackService.ACTION_BROADCAST_MEDIA_KEY)
-        ContextCompat.registerReceiver(
-            this,
-            mediaActionReceiver,
-            filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-    }
-
-    /**
-     * Injects a bulletproof JavaScript observer in onPageFinished.
-     * Constantly checks navigator.mediaSession every 1000ms:
-     * - If playing: grabs metadata, passes to updateTrackInfo, and calls updatePlaybackState(true)
-     * - If paused: calls updatePlaybackState(false)
-     */
-    private fun injectMediaSessionObserver() {
-        val script = """
-            (function() {
-                function getArtworkUrl(artwork) {
-                    if (!artwork) return '';
-                    if (Array.isArray(artwork) && artwork.length > 0) {
-                        var item = artwork[artwork.length - 1] || artwork[0];
-                        return (item && item.src) ? item.src : (typeof item === 'string' ? item : '');
-                    }
-                    return typeof artwork === 'string' ? artwork : '';
-                }
-
-                function checkMediaSessionPlayback() {
-                    if (!window.AndroidBridge) return;
-                    try {
-                        if ('mediaSession' in navigator) {
-                            var pState = navigator.mediaSession.playbackState;
-                            if (pState === 'playing') {
-                                var meta = navigator.mediaSession.metadata;
-                                var title = (meta && meta.title) ? meta.title : 'Now Playing';
-                                var artist = (meta && meta.artist) ? meta.artist : '';
-                                var artworkUrl = (meta && meta.artwork) ? getArtworkUrl(meta.artwork) : '';
-
-                                window.AndroidBridge.updateTrackInfo(title, artist, artworkUrl);
-                                window.AndroidBridge.updatePlaybackState(true);
-                            } else if (pState === 'paused') {
-                                window.AndroidBridge.updatePlaybackState(false);
-                            }
-                        }
-                    } catch (e) {
-                        console.warn('[Pawtify Bridge] checkMediaSessionPlayback error:', e);
-                    }
-                }
-
-                if (!window.__pawtify_playback_observer_interval) {
-                    window.__pawtify_playback_observer_interval = setInterval(checkMediaSessionPlayback, 1000);
-                }
-                checkMediaSessionPlayback();
-
-                // Capturing event listeners for instant state changes
-                document.addEventListener('play', checkMediaSessionPlayback, true);
-                document.addEventListener('playing', checkMediaSessionPlayback, true);
-                document.addEventListener('pause', function() {
-                    if (window.AndroidBridge) {
-                        try { window.AndroidBridge.updatePlaybackState(false); } catch (e) {}
-                    }
-                }, true);
-                document.addEventListener('ended', function() {
-                    if (window.AndroidBridge) {
-                        try { window.AndroidBridge.updatePlaybackState(false); } catch (e) {}
-                    }
-                }, true);
-
-                window.isAndroidContainer = true;
-                if (window.onAndroidReady) {
-                    try { window.onAndroidReady(); } catch (e) {}
-                }
-            })();
-        """.trimIndent()
-        webView.evaluateJavascript(script, null)
     }
 
     private fun setupBackNavigation() {
@@ -362,25 +208,10 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = getString(R.string.notification_channel_name)
-            val descriptionText = getString(R.string.notification_channel_description)
-            val importance = NotificationManager.IMPORTANCE_LOW
-            val channel = NotificationChannel(MediaPlaybackService.CHANNEL_ID, name, importance).apply {
-                description = descriptionText
-                setShowBadge(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                setSound(null, null)
-                enableLights(false)
-                enableVibration(false)
-            }
-            val notificationManager = getSystemService(NotificationManager::class.java)
-            notificationManager?.createNotificationChannel(channel)
-        }
-    }
-
-    private fun checkAndRequestNotificationPermission() {
+    /**
+     * Prompts for Android 13+ notification permission ONLY when explicitly requested.
+     */
+    fun requestNotificationPermissionOnPrompt() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val permission = Manifest.permission.POST_NOTIFICATIONS
             val isGranted = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
@@ -390,19 +221,68 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    override fun onPause() {
-        super.onPause()
+    /**
+     * Displays a standard, dismissible notification ONLY when explicitly prompted.
+     * Never attaches forced media control buttons or foreground service controls.
+     */
+    fun showPromptedNotification(title: String, message: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val permission = Manifest.permission.POST_NOTIFICATIONS
+            val isGranted = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+            if (!isGranted) {
+                pendingNotification = title to message
+                requestNotificationPermissionLauncher.launch(permission)
+                return
+            }
+        }
+        postStandardNotification(title, message)
     }
 
-    override fun onStop() {
-        super.onStop()
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val name = getString(R.string.notification_channel_name)
+            val descriptionText = getString(R.string.notification_channel_description)
+            val channel = NotificationChannel(
+                NOTIFICATION_CHANNEL_ID,
+                name,
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = descriptionText
+                setShowBadge(false)
+            }
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            notificationManager?.createNotificationChannel(channel)
+        }
+    }
+
+    private fun postStandardNotification(title: String, message: String) {
+        ensureNotificationChannel()
+
+        val openAppIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_music_note)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setContentIntent(contentPendingIntent)
+            .setAutoCancel(true)
+            .setOngoing(false)
+            .setColor(ContextCompat.getColor(this, R.color.spotify_green))
+            .build()
+
+        val notificationManager = getSystemService(NotificationManager::class.java)
+        notificationManager?.notify(PROMPTED_NOTIFICATION_ID, notification)
     }
 
     override fun onDestroy() {
-        try {
-            unregisterReceiver(mediaActionReceiver)
-        } catch (ignored: Exception) {}
-        MediaPlaybackService.mediaActionListener = null
         super.onDestroy()
         webView.destroy()
     }
