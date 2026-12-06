@@ -361,6 +361,8 @@ button,
 
 button:active:not(:disabled),
 .home-compact-card:active,
+.home-scroll-card:active,
+.card:active,
 .category-card-angled:active,
 .you-stat-card:active {
   transform: scale(0.97);
@@ -1060,23 +1062,38 @@ button:active:not(:disabled),
 }
 
 .home-scroll {
+  --home-card-width: clamp(168px, 14.5vw, 204px);
   display: flex;
-  gap: 14px;
+  align-items: stretch;
+  gap: clamp(10px, 1.3vw, 16px);
   overflow-x: auto;
-  padding: 2px 2px 10px;
+  overflow-y: hidden;
+  padding: 6px 2px 12px;
   scroll-snap-type: x proximity;
+  scroll-padding-inline: 2px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.home-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 .home-scroll-card {
-  flex: 0 0 168px;
+  flex: 0 0 var(--home-card-width);
+  width: var(--home-card-width);
+  min-width: var(--home-card-width);
+  max-width: var(--home-card-width);
   scroll-snap-align: start;
   background: var(--md-sys-color-surface-container);
   border-radius: var(--md-sys-shape-lg);
-  padding: 12px;
+  padding: clamp(9px, 0.95vw, 12px);
   cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  box-sizing: border-box;
+  overflow: hidden;
 }
 
 .home-scroll-card:hover {
@@ -1088,16 +1105,28 @@ button:active:not(:disabled),
   position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
+  flex-shrink: 0;
   border-radius: var(--md-sys-shape-md);
   overflow: hidden;
   background: var(--md-sys-color-surface-container-highest);
 }
 
-.scroll-cover-wrap img {
+.scroll-cover-wrap img,
+.scroll-cover-wrap .skeleton {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+.scroll-cover-wrap img {
+  transition: transform 320ms var(--m3e-spring);
+}
+
+.home-scroll-card:hover .scroll-cover-wrap img {
+  transform: scale(1.04);
 }
 
 .scroll-play-btn,
@@ -1136,13 +1165,16 @@ button:active:not(:disabled),
 .scroll-card-meta {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
+  width: 100%;
   min-width: 0;
+  overflow: hidden;
 }
 
 .scroll-card-title {
-  font-size: 0.9rem;
+  font-size: clamp(0.84rem, 0.85vw, 0.94rem);
   font-weight: 700;
+  line-height: 1.25;
   color: var(--md-sys-color-on-surface);
   white-space: nowrap;
   overflow: hidden;
@@ -1150,7 +1182,8 @@ button:active:not(:disabled),
 }
 
 .scroll-card-artist {
-  font-size: 0.78rem;
+  font-size: clamp(0.74rem, 0.76vw, 0.82rem);
+  line-height: 1.25;
   color: var(--md-sys-color-on-surface-variant);
   white-space: nowrap;
   overflow: hidden;
@@ -1160,17 +1193,19 @@ button:active:not(:disabled),
 /* ============ 10. CARDS & GRIDS ============ */
 .card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(clamp(150px, 14.5vw, 196px), 1fr));
+  gap: clamp(10px, 1.3vw, 16px);
 }
 
 .card {
   background: var(--md-sys-color-surface-container);
   border-radius: var(--md-sys-shape-lg);
-  padding: 12px;
+  padding: clamp(9px, 0.95vw, 12px);
   cursor: pointer;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .card:hover {
@@ -1182,17 +1217,29 @@ button:active:not(:disabled),
   position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
+  flex-shrink: 0;
   border-radius: var(--md-sys-shape-md);
   overflow: hidden;
   background: var(--md-sys-color-surface-container-highest);
   margin-bottom: 10px;
 }
 
-.card-img-wrap img {
+.card-img-wrap img,
+.card-img-wrap .skeleton {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+.card-img-wrap img {
+  transition: transform 320ms var(--m3e-spring);
+}
+
+.card:hover .card-img-wrap img {
+  transform: scale(1.04);
 }
 
 .card-bookmark-btn {
@@ -4402,6 +4449,11 @@ button:active:not(:disabled),
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .home-scroll {
+    --home-card-width: clamp(154px, 23vw, 184px);
+    gap: 12px;
+  }
+
   .search-all-grid {
     grid-template-columns: 1fr;
   }
@@ -4447,9 +4499,30 @@ button:active:not(:disabled),
     border-radius: 12px;
   }
 
+  .home-scroll {
+    --home-card-width: clamp(136px, 41vw, 168px);
+    gap: 10px;
+    margin-inline: -16px;
+    padding: 6px 16px 12px;
+    scroll-padding-inline: 16px;
+  }
+
   .home-scroll-card {
-    flex: 0 0 148px;
-    padding: 10px;
+    padding: 9px;
+    gap: 8px;
+    border-radius: var(--md-sys-shape-md);
+  }
+
+  .scroll-cover-wrap {
+    border-radius: var(--md-sys-shape-sm);
+  }
+
+  .scroll-play-btn,
+  .card-play-btn {
+    width: 38px;
+    height: 38px;
+    right: 8px;
+    bottom: 8px;
   }
 
   .search-all-grid {
