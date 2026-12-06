@@ -126,9 +126,10 @@ function initServiceWorkerLifecycle() {
 
   const registerSW = () => {
     navigator.serviceWorker
-      .register('/sw.js')
+      .register('/sw.js', { updateViaCache: 'none' })
       .then((reg) => {
         console.info('[Pawtify SW] Registered successfully with scope:', reg.scope);
+        reg.update().catch(() => {});
 
         // Check if an updated worker is already waiting in the background
         if (reg.waiting && navigator.serviceWorker.controller) {

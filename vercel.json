@@ -1,28 +1,49 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
   "builds": [
     { "src": "server/index.js", "use": "@vercel/node" },
     { "src": "client/**", "use": "@vercel/static" }
   ],
   "routes": [
-    { "src": "/api/(.*)", "dest": "/server/index.js" },
-    { "src": "/sw.js", "dest": "/client/sw.js", "headers": { "Cache-Control": "public, max-age=0, must-revalidate" } },
-    { "src": "/(.*)", "dest": "/client/$1" },
-    { "handle": "filesystem" },
-    { "src": "/(.*)", "dest": "/client/index.html", "headers": { "Cache-Control": "public, max-age=0, must-revalidate" } }
-  ],
-  "headers": [
+    { "src": "^/api/(.*)$", "dest": "/server/index.js" },
+    { "src": "^/health$", "dest": "/server/index.js" },
     {
-      "source": "/sw.js",
-      "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
-      ]
+      "src": "^/sw\\.js$",
+      "dest": "/client/sw.js",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "Service-Worker-Allowed": "/"
+      }
     },
     {
-      "source": "/index.html",
-      "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
-      ]
+      "src": "^/(?:index\\.html)?$",
+      "dest": "/client/index.html",
+      "headers": {
+        "Cache-Control": "public, max-age=0, must-revalidate"
+      }
+    },
+    {
+      "src": "^/(src|assets)/(.*)$",
+      "dest": "/client/$1/$2",
+      "headers": {
+        "Cache-Control": "public, max-age=0, must-revalidate"
+      }
+    },
+    {
+      "src": "^/(.+\\.(?:css|js|json|webmanifest|ico|png|svg|jpg|jpeg|webp|woff2?|txt|xml))$",
+      "dest": "/client/$1",
+      "headers": {
+        "Cache-Control": "public, max-age=0, must-revalidate"
+      }
+    },
+    { "handle": "filesystem" },
+    {
+      "src": "^/(.*)$",
+      "dest": "/client/index.html",
+      "headers": {
+        "Cache-Control": "public, max-age=0, must-revalidate"
+      }
     }
   ]
 }
