@@ -6,10 +6,10 @@ import android.webkit.JavascriptInterface
 import android.widget.Toast
 
 /**
- * Lightweight JavaScript Bridge exposed as `window.AndroidBridge` to the hosted Pawtify web app.
+ * JavaScript Bridge exposed as `window.AndroidBridge` to the hosted Pawtify web app.
  *
- * Does NOT force persistent media notifications or native notification control buttons.
- * Notifications and notification permissions are only triggered when explicitly prompted.
+ * Mirrors Chrome's web notification and Media Session notification support inside Android WebView
+ * without forcing persistent notifications or permission dialogs on launch.
  */
 class WebAppInterface(
     private val activity: MainActivity
@@ -17,33 +17,16 @@ class WebAppInterface(
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /**
-     * Kept as a safe no-op for backward compatibility with web clients.
-     * The website inside the WebView manages its own controls natively without forced notifications.
+     * Returns the current notification permission state ("granted", "denied", or "default")
+     * for the Web Notifications API polyfill.
      */
     @JavascriptInterface
-    fun updateTrackInfo(title: String?, artist: String?, artworkUrl: String?) {
-        // Intentionally no-op: do not force native notification or media controls.
+    fun getNotificationPermission(): String {
+        return activity.getWebNotificationPermissionState()
     }
 
     /**
-     * Kept as a safe no-op for backward compatibility with web clients.
-     * Playback controls are handled directly by the hosted web app.
-     */
-    @JavascriptInterface
-    fun updatePlaybackState(isPlaying: Boolean) {
-        // Intentionally no-op: do not force foreground media notification or control buttons.
-    }
-
-    /**
-     * Kept as a safe no-op for backward compatibility with web clients.
-     */
-    @JavascriptInterface
-    fun stopPlayback() {
-        // Intentionally no-op.
-    }
-
-    /**
-     * Prompts for Android notification permission only when explicitly requested.
+     * Prompts for Android notification permission when requested by the web app.
      */
     @JavascriptInterface
     fun requestNotificationPermission() {
@@ -53,20 +36,101 @@ class WebAppInterface(
     }
 
     /**
-     * Displays a standard, dismissible notification only when explicitly prompted.
+     * Displays a standard web notification (called by `new Notification(...)`,
+     * `ServiceWorkerRegistration.showNotification(...)`, or direct bridge calls).
+     */
+    @JavascriptInterface
+    fun showWebNotification(title: String?, body: String?, iconUrl: String?, tag: String?) {
+        val cleanTitle = title?.trim().orEmpty()
+        val cleanBody = body?.trim().orEmpty()
+        if (cleanTitle.isEmpty() && cleanBody.isEmpty()) return
+
+        mainHandler.post {
+            activity.showWebNotificationFromPage(
+                cleanTitle.ifEmpty { activity.getString(R.string.app_name) },
+                cleanBody,
+                iconUrl,
+                tag
+            )
+        }
+    }
+
+    /**
+     * Dismisses a previously shown tagged web notification.
+     */
+    @JavascriptInterface
+    fun closeWebNotification(tag: String?) {
+        if (tag.isNullOrBlank()) return
+        mainHandler.post {
+            activity.closeWebNotificationFromPage(tag)
+        }
+    }
+
+    /**
+     * Convenience alias for displaying a web notification.
      */
     @JavascriptInterface
     fun showNotification(title: String?, message: String?) {
-        val cleanTitle = title?.trim().orEmpty()
-        val cleanMessage = message?.trim().orEmpty()
-        if (cleanTitle.isEmpty() && cleanMessage.isEmpty()) return
+        showWebNotification(title, message, null, null)
+    }
 
+    /**
+     * Receives metadata from the web app's `navigator.mediaSession.metadata` observer.
+     */
+    @JavascriptInterface
+    fun onMediaSessionMetadata(
+        title: String?,
+        artist: String?,
+        album: String?,
+        artworkUrl: String?
+    ) {
         mainHandler.post {
-            activity.showPromptedNotification(
-                cleanTitle.ifEmpty { activity.getString(R.string.app_name) },
-                cleanMessage
-            )
+            activity.onWebMediaMetadata(title, artist, album, artworkUrl)
         }
+    }
+
+    /**
+     * Receives playback state ("playing", "paused", "none") from `navigator.mediaSession`.
+     */
+    @JavascriptInterface
+    fun onMediaSessionPlaybackState(playbackState: String?) {
+        mainHandler.post {
+            activity.onWebMediaPlaybackState(playbackState)
+        }
+    }
+
+    /**
+     * Receives duration/position updates from `navigator.mediaSession.setPositionState`.
+     */
+    @JavascriptInterface
+    fun onMediaSessionPositionState(durationMs: Long, positionMs: Long, playbackRate: Float) {
+        mainHandler.post {
+            activity.onWebMediaPositionState(durationMs, positionMs, playbackRate)
+        }
+    }
+
+    /**
+     * Backward-compatible hook called by Pawtify web app when active track metadata changes.
+     */
+    @JavascriptInterface
+    fun updateTrackInfo(title: String?, artist: String?, artworkUrl: String?) {
+        onMediaSessionMetadata(title, artist, null, artworkUrl)
+    }
+
+    /**
+     * Backward-compatible hook called by Pawtify web app when playback starts or pauses.
+     */
+    @JavascriptInterface
+    fun updatePlaybackState(isPlaying: Boolean) {
+        onMediaSessionPlaybackState(if (isPlaying) "playing" else "paused")
+    }
+
+    /**
+     * Backward-compatible hook called when playback stops completely.
+     */
+    @JavascriptInterface
+    fun stopPlayback() {
+        onMediaSessionPlaybackState("none")
     }
 
     /**
