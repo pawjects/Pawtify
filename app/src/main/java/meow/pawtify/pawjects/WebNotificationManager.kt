@@ -1,38 +1,37 @@
 package meow.pawtify.pawjects
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.support.v4.media.MediaMetadataCompat
-import android.support.v4.media.session.MediaSessionCompat
-import android.support.v4.media.session.PlaybackStateCompat
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import androidx.media.app.NotificationCompat.MediaStyle
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Mirrors Chrome's notification behavior inside Android WebView without forcing
- * notifications or permission prompts on app launch:
+ * Coordinates Pawtify's Android notifications with universal Dynamic Island / Live Capsule support
+ * without forcing notifications or permission prompts on app launch:
  *
  * 1. Web Notifications (`window.Notification` and `ServiceWorkerRegistration.showNotification`)
- *    are displayed cleanly when triggered by the web app.
- * 2. Media Session Notifications (`navigator.mediaSession` + `AndroidBridge` playback hooks)
- *    are created lazily ONLY while the web app is actively playing media, swipe-dismissible
- *    when paused, and canceled when stopped or closed.
+ *    use a public high-visibility channel with ticker text and Android 16+ Live Updates metadata
+ *    so alerts appear cleanly in system Dynamic Islands, Live Alerts, and third-party island apps.
+ * 2. Media Playback Notifications (`navigator.mediaSession` + `AndroidBridge` hooks) delegate to
+ *    [PawtifyMediaPlaybackService], a `foregroundServiceType="mediaPlayback"` MediaBrowserService
+ *    that publishes an active MediaSession and `CATEGORY_TRANSPORT` MediaStyle notification
+ *    recognized natively by Samsung Now Bar, HyperOS HyperIsland, OxygenOS/ColorOS Live Alerts,
+ *    OriginOS Origin Island, MagicOS Magic Capsule, Android SystemUI, and dynamicSpot.
  */
 class WebNotificationManager(
     private val context: Context,
@@ -43,15 +42,9 @@ class WebNotificationManager(
     companion object {
         const val EXTRA_NOTIFICATION_TAG = "meow.pawtify.extra.NOTIFICATION_TAG"
 
-        private const val WEB_CHANNEL_ID = "pawtify_web_notifications"
-        private const val MEDIA_CHANNEL_ID = "pawtify_media_playback"
-        private const val MEDIA_NOTIFICATION_ID = 3001
+        private const val WEB_CHANNEL_ID = "pawtify_web_notifications_v2"
+        private const val LEGACY_WEB_CHANNEL_ID = "pawtify_web_notifications"
         private const val BASE_WEB_NOTIFICATION_ID = 4000
-
-        private const val ACTION_PREVIOUS = "meow.pawtify.action.MEDIA_PREVIOUS"
-        private const val ACTION_PLAY_PAUSE = "meow.pawtify.action.MEDIA_PLAY_PAUSE"
-        private const val ACTION_NEXT = "meow.pawtify.action.MEDIA_NEXT"
-        private const val ACTION_MEDIA_DISMISSED = "meow.pawtify.action.MEDIA_DISMISSED"
 
         private const val IMAGE_CONNECT_TIMEOUT_MS = 5000
         private const val IMAGE_READ_TIMEOUT_MS = 5000
@@ -62,8 +55,6 @@ class WebNotificationManager(
     private val notificationManager = context.getSystemService(NotificationManager::class.java)
     private val nextWebNotificationId = AtomicInteger(BASE_WEB_NOTIFICATION_ID)
 
-    private var mediaSession: MediaSessionCompat? = null
-    private var isReceiverRegistered = false
     private var isReleased = false
 
     // Web-driven media state
@@ -76,117 +67,46 @@ class WebNotificationManager(
     private var durationMs: Long = -1L
     private var positionMs: Long = 0L
     private var playbackRate: Float = 1.0f
+    private var positionUpdatedRealtimeMs: Long = SystemClock.elapsedRealtime()
 
     private var isMediaNotificationVisible = false
     private var userDismissedWhilePaused = false
     private var pendingMediaNotificationAfterPermission = false
     private var promptedMediaPermissionThisSession = false
 
-    private val mediaActionReceiver = object : BroadcastReceiver() {
-        override fun onReceive(ctx: Context?, intent: Intent?) {
-            if (isReleased || intent == null) return
-            when (intent.action) {
-                ACTION_PREVIOUS -> onMediaAction("previoustrack", null)
-                ACTION_PLAY_PAUSE -> {
-                    val action = if (currentPlaybackState == "playing") "pause" else "play"
-                    onMediaAction(action, null)
-                }
-                ACTION_NEXT -> onMediaAction("nexttrack", null)
-                ACTION_MEDIA_DISMISSED -> {
-                    isMediaNotificationVisible = false
-                    userDismissedWhilePaused = true
-                    mediaSession?.isActive = false
+    init {
+        MediaPlaybackBridge.onMediaAction = { action, seekTimeSeconds ->
+            if (!isReleased) {
+                mainHandler.post {
+                    if (!isReleased) {
+                        onMediaAction(action, seekTimeSeconds)
+                    }
                 }
             }
         }
-    }
-
-    init {
-        registerMediaActionReceiver()
-    }
-
-    private fun registerMediaActionReceiver() {
-        if (isReceiverRegistered) return
-        val filter = IntentFilter().apply {
-            addAction(ACTION_PREVIOUS)
-            addAction(ACTION_PLAY_PAUSE)
-            addAction(ACTION_NEXT)
-            addAction(ACTION_MEDIA_DISMISSED)
+        MediaPlaybackBridge.onNotificationDismissed = {
+            mainHandler.post {
+                isMediaNotificationVisible = false
+                userDismissedWhilePaused = true
+            }
         }
-        ContextCompat.registerReceiver(
-            context,
-            mediaActionReceiver,
-            filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-        isReceiverRegistered = true
     }
 
     private fun ensureWebChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { notificationManager?.deleteNotificationChannel(LEGACY_WEB_CHANNEL_ID) }
+
             val channel = NotificationChannel(
                 WEB_CHANNEL_ID,
                 context.getString(R.string.notification_channel_name),
-                NotificationManager.IMPORTANCE_DEFAULT
+                NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = context.getString(R.string.notification_channel_description)
                 setShowBadge(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             notificationManager?.createNotificationChannel(channel)
         }
-    }
-
-    private fun ensureMediaChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                MEDIA_CHANNEL_ID,
-                context.getString(R.string.media_channel_name),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = context.getString(R.string.media_channel_description)
-                setShowBadge(false)
-                setSound(null, null)
-                enableVibration(false)
-            }
-            notificationManager?.createNotificationChannel(channel)
-        }
-    }
-
-    private fun getOrCreateMediaSession(): MediaSessionCompat {
-        mediaSession?.let { return it }
-
-        val session = MediaSessionCompat(context, "PawtifyWebMediaSession").apply {
-            setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() {
-                    onMediaAction("play", null)
-                }
-
-                override fun onPause() {
-                    onMediaAction("pause", null)
-                }
-
-                override fun onSkipToNext() {
-                    onMediaAction("nexttrack", null)
-                }
-
-                override fun onSkipToPrevious() {
-                    onMediaAction("previoustrack", null)
-                }
-
-                override fun onStop() {
-                    onMediaAction("stop", null)
-                    clearMediaNotification()
-                }
-
-                override fun onSeekTo(pos: Long) {
-                    positionMs = pos.coerceAtLeast(0L)
-                    updateMediaSessionState()
-                    onMediaAction("seekto", positionMs / 1000.0)
-                }
-            })
-        }
-        mediaSession = session
-        return session
     }
 
     // =========================================================================
@@ -197,7 +117,8 @@ class WebNotificationManager(
         title: String,
         body: String,
         iconUrl: String? = null,
-        tag: String? = null
+        tag: String? = null,
+        ongoing: Boolean = false
     ) {
         if (isReleased || !hasNotificationPermission()) return
         ensureWebChannel()
@@ -215,11 +136,11 @@ class WebNotificationManager(
         if (resolvedIconUrl != null) {
             loadBitmapAsync(resolvedIconUrl, maxDimension = 256) { bitmap ->
                 if (!isReleased && hasNotificationPermission()) {
-                    notifyWebBuilder(notificationId, cleanTitle, cleanBody, cleanTag, bitmap)
+                    notifyWebBuilder(notificationId, cleanTitle, cleanBody, cleanTag, bitmap, ongoing)
                 }
             }
         } else {
-            notifyWebBuilder(notificationId, cleanTitle, cleanBody, cleanTag, null)
+            notifyWebBuilder(notificationId, cleanTitle, cleanBody, cleanTag, null, ongoing)
         }
     }
 
@@ -235,7 +156,8 @@ class WebNotificationManager(
         title: String,
         body: String,
         tag: String,
-        largeIcon: Bitmap?
+        largeIcon: Bitmap?,
+        ongoing: Boolean
     ) {
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -250,15 +172,20 @@ class WebNotificationManager(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val tickerText = if (body.isNotEmpty()) "$title: $body" else title
+
         val builder = NotificationCompat.Builder(context, WEB_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_music_note)
             .setContentTitle(title)
             .setContentText(body)
+            .setTicker(tickerText)
             .setContentIntent(contentPendingIntent)
-            .setAutoCancel(true)
-            .setOngoing(false)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(!ongoing)
+            .setOngoing(ongoing)
             .setColor(ContextCompat.getColor(context, R.color.spotify_green))
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
 
         if (body.length > 48) {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -267,11 +194,17 @@ class WebNotificationManager(
             builder.setLargeIcon(largeIcon)
         }
 
+        // Android 16+ (API 36+) Live Updates & OEM capsule pill short label
+        builder.extras.putString("android.shortCriticalText", title.take(18))
+        if (ongoing) {
+            builder.extras.putBoolean("android.requestPromotedOngoing", true)
+        }
+
         notificationManager?.notify(notificationId, builder.build())
     }
 
     // =========================================================================
-    // 2. Chrome-Parity MediaSession Notifications (Web-Driven, Never Forced)
+    // 2. Dynamic Island & MediaBrowserService Playback Notifications
     // =========================================================================
 
     fun updateMediaMetadata(
@@ -298,12 +231,15 @@ class WebNotificationManager(
             loadBitmapAsync(nextArtworkUrl, maxDimension = 512) { bitmap ->
                 if (!isReleased && currentArtworkUrl == nextArtworkUrl) {
                     currentArtworkBitmap = bitmap
+                    publishSnapshotToBridge()
                     if (isMediaNotificationVisible || currentPlaybackState == "playing") {
                         refreshMediaNotificationIfActive()
                     }
                 }
             }
         }
+
+        publishSnapshotToBridge()
 
         // Only update/render if playback is already active or notification is already shown
         if (isMediaNotificationVisible || currentPlaybackState == "playing") {
@@ -319,6 +255,8 @@ class WebNotificationManager(
             else -> "none"
         }
         currentPlaybackState = normalized
+        positionUpdatedRealtimeMs = SystemClock.elapsedRealtime()
+        publishSnapshotToBridge()
 
         when (normalized) {
             "none" -> {
@@ -356,11 +294,10 @@ class WebNotificationManager(
             this.positionMs = positionMs
         }
         this.playbackRate = if (playbackRate > 0f) playbackRate else 1.0f
+        this.positionUpdatedRealtimeMs = SystemClock.elapsedRealtime()
 
-        if (mediaSession?.isActive == true) {
-            updateMediaSessionMetadata()
-            updateMediaSessionState()
-        }
+        publishSnapshotToBridge()
+        MediaPlaybackBridge.activeService?.updateSessionPositionOnly()
     }
 
     fun onNotificationPermissionResult(granted: Boolean) {
@@ -375,8 +312,9 @@ class WebNotificationManager(
 
     fun clearMediaNotification() {
         isMediaNotificationVisible = false
-        mediaSession?.isActive = false
-        notificationManager?.cancel(MEDIA_NOTIFICATION_ID)
+        MediaPlaybackBridge.snapshot = MediaPlaybackBridge.Snapshot()
+        PawtifyMediaPlaybackService.stopPlaybackService(context)
+        notificationManager?.cancel(PawtifyMediaPlaybackService.MEDIA_NOTIFICATION_ID)
     }
 
     private fun refreshMediaNotificationIfActive() {
@@ -391,119 +329,24 @@ class WebNotificationManager(
         if (isReleased || !hasNotificationPermission()) return
         if (currentTitle.isEmpty() && currentArtist.isEmpty()) return
 
-        ensureMediaChannel()
-        val session = getOrCreateMediaSession()
-        if (!session.isActive) {
-            session.isActive = true
-        }
-        updateMediaSessionMetadata()
-        updateMediaSessionState()
-
+        publishSnapshotToBridge()
         val isPlaying = currentPlaybackState == "playing"
-
-        val openAppIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val contentPendingIntent = PendingIntent.getActivity(
-            context,
-            MEDIA_NOTIFICATION_ID,
-            openAppIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val deletePendingIntent = createActionPendingIntent(ACTION_MEDIA_DISMISSED, 104)
-        val prevPendingIntent = createActionPendingIntent(ACTION_PREVIOUS, 101)
-        val playPausePendingIntent = createActionPendingIntent(ACTION_PLAY_PAUSE, 102)
-        val nextPendingIntent = createActionPendingIntent(ACTION_NEXT, 103)
-
-        val playPauseIcon = if (isPlaying) {
-            android.R.drawable.ic_media_pause
-        } else {
-            android.R.drawable.ic_media_play
-        }
-        val playPauseLabel = if (isPlaying) "Pause" else "Play"
-
-        val builder = NotificationCompat.Builder(context, MEDIA_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_music_note)
-            .setContentTitle(currentTitle.ifEmpty { context.getString(R.string.app_name) })
-            .setContentText(currentArtist)
-            .setSubText(currentAlbum.takeIf { it.isNotEmpty() })
-            .setContentIntent(contentPendingIntent)
-            .setDeleteIntent(deletePendingIntent)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            .setOngoing(isPlaying)
-            .setColor(ContextCompat.getColor(context, R.color.spotify_green))
-            .addAction(android.R.drawable.ic_media_previous, "Previous", prevPendingIntent)
-            .addAction(playPauseIcon, playPauseLabel, playPausePendingIntent)
-            .addAction(android.R.drawable.ic_media_next, "Next", nextPendingIntent)
-            .setStyle(
-                MediaStyle()
-                    .setMediaSession(session.sessionToken)
-                    .setShowActionsInCompactView(0, 1, 2)
-            )
-
-        currentArtworkBitmap?.let { builder.setLargeIcon(it) }
-
-        notificationManager?.notify(MEDIA_NOTIFICATION_ID, builder.build())
+        PawtifyMediaPlaybackService.syncPlayback(context, requireForeground = isPlaying)
         isMediaNotificationVisible = true
     }
 
-    private fun updateMediaSessionMetadata() {
-        val session = mediaSession ?: return
-        val metadataBuilder = MediaMetadataCompat.Builder()
-            .putString(
-                MediaMetadataCompat.METADATA_KEY_TITLE,
-                currentTitle.ifEmpty { context.getString(R.string.app_name) }
-            )
-            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, currentArtist)
-
-        if (currentAlbum.isNotEmpty()) {
-            metadataBuilder.putString(MediaMetadataCompat.METADATA_KEY_ALBUM, currentAlbum)
-        }
-        if (durationMs > 0L) {
-            metadataBuilder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs)
-        }
-        currentArtworkBitmap?.let { bitmap ->
-            metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bitmap)
-            metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, bitmap)
-        }
-
-        session.setMetadata(metadataBuilder.build())
-    }
-
-    private fun updateMediaSessionState() {
-        val session = mediaSession ?: return
-        val stateCode = when (currentPlaybackState) {
-            "playing" -> PlaybackStateCompat.STATE_PLAYING
-            "paused" -> PlaybackStateCompat.STATE_PAUSED
-            else -> PlaybackStateCompat.STATE_NONE
-        }
-        val speed = if (currentPlaybackState == "playing") playbackRate else 0f
-        val actions = PlaybackStateCompat.ACTION_PLAY or
-            PlaybackStateCompat.ACTION_PAUSE or
-            PlaybackStateCompat.ACTION_PLAY_PAUSE or
-            PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-            PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
-            PlaybackStateCompat.ACTION_SEEK_TO or
-            PlaybackStateCompat.ACTION_STOP
-
-        val playbackState = PlaybackStateCompat.Builder()
-            .setActions(actions)
-            .setState(stateCode, positionMs, speed)
-            .build()
-
-        session.setPlaybackState(playbackState)
-    }
-
-    private fun createActionPendingIntent(action: String, requestCode: Int): PendingIntent {
-        val intent = Intent(action).setPackage(context.packageName)
-        return PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    private fun publishSnapshotToBridge() {
+        MediaPlaybackBridge.snapshot = MediaPlaybackBridge.Snapshot(
+            title = currentTitle,
+            artist = currentArtist,
+            album = currentAlbum,
+            artworkUrl = currentArtworkUrl,
+            artworkBitmap = currentArtworkBitmap,
+            playbackState = currentPlaybackState,
+            durationMs = durationMs,
+            positionMs = positionMs,
+            playbackRate = playbackRate,
+            positionUpdatedRealtimeMs = positionUpdatedRealtimeMs
         )
     }
 
@@ -562,13 +405,9 @@ class WebNotificationManager(
     fun release() {
         if (isReleased) return
         isReleased = true
-        if (isReceiverRegistered) {
-            runCatching { context.unregisterReceiver(mediaActionReceiver) }
-            isReceiverRegistered = false
-        }
+        MediaPlaybackBridge.onMediaAction = null
+        MediaPlaybackBridge.onNotificationDismissed = null
         clearMediaNotification()
-        mediaSession?.release()
-        mediaSession = null
         imageExecutor.shutdownNow()
     }
 }

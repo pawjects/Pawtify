@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
 import android.webkit.ConsoleMessage
@@ -45,7 +46,8 @@ class MainActivity : AppCompatActivity() {
         val title: String,
         val body: String,
         val iconUrl: String?,
-        val tag: String?
+        val tag: String?,
+        val ongoing: Boolean = false
     )
 
     private lateinit var webView: BackgroundWebView
@@ -75,7 +77,8 @@ class MainActivity : AppCompatActivity() {
                     pending.title,
                     pending.body,
                     pending.iconUrl,
-                    pending.tag
+                    pending.tag,
+                    pending.ongoing
                 )
             }
 
@@ -384,9 +387,15 @@ class MainActivity : AppCompatActivity() {
                         if (typeof handler === 'function') {
                             if (action === 'seekto' && typeof seekTime === 'number') {
                                 handler({ action: 'seekto', seekTime: seekTime, fastSeek: false });
+                            } else if ((action === 'seekbackward' || action === 'seekforward')) {
+                                handler({ action: action, seekOffset: 10 });
                             } else {
                                 handler({ action: action });
                             }
+                            return;
+                        }
+                        if ((action === 'seekbackward' || action === 'seekforward') && typeof seekTime === 'number' && typeof mediaHandlers['seekto'] === 'function') {
+                            mediaHandlers['seekto']({ action: 'seekto', seekTime: seekTime, fastSeek: false });
                             return;
                         }
                         if (action === 'play' && typeof window.onAndroidPlay === 'function') {
@@ -537,20 +546,34 @@ class MainActivity : AppCompatActivity() {
         title: String,
         body: String,
         iconUrl: String?,
-        tag: String?
+        tag: String?,
+        ongoing: Boolean = false
     ) {
         if (!hasNotificationPermission()) {
             if (!notificationPermissionDeniedThisSession && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pendingWebNotification = PendingWebNotification(title, body, iconUrl, tag)
+                pendingWebNotification = PendingWebNotification(title, body, iconUrl, tag, ongoing)
                 requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
             return
         }
-        webNotificationManager.postWebNotification(title, body, iconUrl, tag)
+        webNotificationManager.postWebNotification(title, body, iconUrl, tag, ongoing)
     }
 
     fun closeWebNotificationFromPage(tag: String) {
         webNotificationManager.closeWebNotification(tag)
+    }
+
+    fun openAppNotificationSettings() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = android.net.Uri.fromParts("package", packageName, null)
+            }
+        }
+        runCatching { startActivity(intent) }
     }
 
     fun onWebMediaMetadata(

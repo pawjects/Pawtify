@@ -9,8 +9,17 @@
     <!-- Android 13+ (API 33+) Notification runtime permission (requested only when prompted) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Android 16+ (API 36+) Live Updates / Promoted Ongoing status bar chip permission -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+
+    <!-- Foreground Media Playback Service permissions for reliable background & Dynamic Island / Live Capsule support -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <application
         android:allowBackup="true"
+        android:appCategory="audio"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -40,6 +49,28 @@
                 <data android:scheme="https" android:host="pawtify-meow.vercel.app" />
             </intent-filter>
         </activity>
+
+        <!-- Foreground MediaBrowserService for universal SystemUI, Lock Screen, and OEM Dynamic Island integration -->
+        <service
+            android:name=".PawtifyMediaPlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </service>
+
+        <!-- Hardware / Bluetooth / Dynamic Island Media Button Receiver -->
+        <receiver
+            android:name="androidx.media.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
 
     </application>
 

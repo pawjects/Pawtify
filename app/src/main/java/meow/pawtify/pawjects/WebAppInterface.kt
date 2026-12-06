@@ -75,6 +75,37 @@ class WebAppInterface(
     }
 
     /**
+     * Displays an ongoing Live Update / Dynamic Island compatible web notification.
+     */
+    @JavascriptInterface
+    fun showLiveNotification(title: String?, body: String?, iconUrl: String?, tag: String?) {
+        val cleanTitle = title?.trim().orEmpty()
+        val cleanBody = body?.trim().orEmpty()
+        if (cleanTitle.isEmpty() && cleanBody.isEmpty()) return
+
+        mainHandler.post {
+            activity.showWebNotificationFromPage(
+                cleanTitle.ifEmpty { activity.getString(R.string.app_name) },
+                cleanBody,
+                iconUrl,
+                tag,
+                ongoing = true
+            )
+        }
+    }
+
+    /**
+     * Opens the device's app notification settings (useful on HyperOS / ColorOS to toggle
+     * Focus Notifications or Live Alerts for Pawtify).
+     */
+    @JavascriptInterface
+    fun openNotificationSettings() {
+        mainHandler.post {
+            activity.openAppNotificationSettings()
+        }
+    }
+
+    /**
      * Receives metadata from the web app's `navigator.mediaSession.metadata` observer.
      */
     @JavascriptInterface
