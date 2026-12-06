@@ -1,112 +1,167 @@
 package meow.pawtify.pawjects
 
-import android.content.Context
-import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
 import android.widget.Toast
-import androidx.core.content.ContextCompat
 
 /**
  * JavaScript Bridge exposed as `window.AndroidBridge` to the hosted Pawtify web app.
  *
- * Implements dynamic notification lifecycle:
- * 1. Accurately receives track metadata and caches it.
- * 2. When updatePlaybackState(true) is received, actively launches MediaPlaybackService
- *    via ContextCompat.startForegroundService() to ensure notification display.
- * 3. Updates to paused state when updatePlaybackState(false) is received.
- * 4. Stops the service and dismisses the notification when playback is completely stopped.
+ * Mirrors Chrome's web notification and Media Session notification support inside Android WebView
+ * without forcing persistent notifications or permission dialogs on launch.
  */
 class WebAppInterface(
-    private val context: Context,
-    private val onActionRequested: ((action: String) -> Unit)? = null
+    private val activity: MainActivity
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    companion object {
-        @Volatile
-        var cachedTitle: String? = null
-            private set
-        @Volatile
-        var cachedArtist: String? = null
-            private set
-        @Volatile
-        var cachedArtworkUrl: String? = null
-            private set
+    /**
+     * Returns the current notification permission state ("granted", "denied", or "default")
+     * for the Web Notifications API polyfill.
+     */
+    @JavascriptInterface
+    fun getNotificationPermission(): String {
+        return activity.getWebNotificationPermissionState()
+    }
 
-        fun clearCache() {
-            cachedTitle = null
-            cachedArtist = null
-            cachedArtworkUrl = null
+    /**
+     * Prompts for Android notification permission when requested by the web app.
+     */
+    @JavascriptInterface
+    fun requestNotificationPermission() {
+        mainHandler.post {
+            activity.requestNotificationPermissionOnPrompt()
         }
     }
 
     /**
-     * Called by the web app or injected script when a track starts playing or changes metadata.
+     * Displays a standard web notification (called by `new Notification(...)`,
+     * `ServiceWorkerRegistration.showNotification(...)`, or direct bridge calls).
+     */
+    @JavascriptInterface
+    fun showWebNotification(title: String?, body: String?, iconUrl: String?, tag: String?) {
+        val cleanTitle = title?.trim().orEmpty()
+        val cleanBody = body?.trim().orEmpty()
+        if (cleanTitle.isEmpty() && cleanBody.isEmpty()) return
+
+        mainHandler.post {
+            activity.showWebNotificationFromPage(
+                cleanTitle.ifEmpty { activity.getString(R.string.app_name) },
+                cleanBody,
+                iconUrl,
+                tag
+            )
+        }
+    }
+
+    /**
+     * Dismisses a previously shown tagged web notification.
+     */
+    @JavascriptInterface
+    fun closeWebNotification(tag: String?) {
+        if (tag.isNullOrBlank()) return
+        mainHandler.post {
+            activity.closeWebNotificationFromPage(tag)
+        }
+    }
+
+    /**
+     * Convenience alias for displaying a web notification.
+     */
+    @JavascriptInterface
+    fun showNotification(title: String?, message: String?) {
+        showWebNotification(title, message, null, null)
+    }
+
+    /**
+     * Displays an ongoing Live Update / Dynamic Island compatible web notification.
+     */
+    @JavascriptInterface
+    fun showLiveNotification(title: String?, body: String?, iconUrl: String?, tag: String?) {
+        val cleanTitle = title?.trim().orEmpty()
+        val cleanBody = body?.trim().orEmpty()
+        if (cleanTitle.isEmpty() && cleanBody.isEmpty()) return
+
+        mainHandler.post {
+            activity.showWebNotificationFromPage(
+                cleanTitle.ifEmpty { activity.getString(R.string.app_name) },
+                cleanBody,
+                iconUrl,
+                tag,
+                ongoing = true
+            )
+        }
+    }
+
+    /**
+     * Opens the device's app notification settings (useful on HyperOS / ColorOS to toggle
+     * Focus Notifications or Live Alerts for Pawtify).
+     */
+    @JavascriptInterface
+    fun openNotificationSettings() {
+        mainHandler.post {
+            activity.openAppNotificationSettings()
+        }
+    }
+
+    /**
+     * Receives metadata from the web app's `navigator.mediaSession.metadata` observer.
+     */
+    @JavascriptInterface
+    fun onMediaSessionMetadata(
+        title: String?,
+        artist: String?,
+        album: String?,
+        artworkUrl: String?
+    ) {
+        mainHandler.post {
+            activity.onWebMediaMetadata(title, artist, album, artworkUrl)
+        }
+    }
+
+    /**
+     * Receives playback state ("playing", "paused", "none") from `navigator.mediaSession`.
+     */
+    @JavascriptInterface
+    fun onMediaSessionPlaybackState(playbackState: String?) {
+        mainHandler.post {
+            activity.onWebMediaPlaybackState(playbackState)
+        }
+    }
+
+    /**
+     * Receives duration/position updates from `navigator.mediaSession.setPositionState`.
+     */
+    @JavascriptInterface
+    fun onMediaSessionPositionState(durationMs: Long, positionMs: Long, playbackRate: Float) {
+        mainHandler.post {
+            activity.onWebMediaPositionState(durationMs, positionMs, playbackRate)
+        }
+    }
+
+    /**
+     * Backward-compatible hook called by Pawtify web app when active track metadata changes.
      */
     @JavascriptInterface
     fun updateTrackInfo(title: String?, artist: String?, artworkUrl: String?) {
-        if (title.isNullOrBlank() || title == "undefined" || title == "null") return
-        val cleanTitle = title.trim()
-        val cleanArtist = if (artist.isNullOrBlank() || artist == "undefined" || artist == "null") "" else artist.trim()
-        val cleanArtwork = if (artworkUrl.isNullOrBlank() || artworkUrl == "undefined" || artworkUrl == "null") null else artworkUrl.trim()
-
-        cachedTitle = cleanTitle
-        cachedArtist = cleanArtist
-        cachedArtworkUrl = cleanArtwork
-
-        mainHandler.post {
-            MediaPlaybackService.activeInstance?.onTrackInfoChanged(cleanTitle, cleanArtist, cleanArtwork)
-        }
+        onMediaSessionMetadata(title, artist, null, artworkUrl)
     }
 
     /**
-     * Called by the web app or injected script when playback state changes.
-     * Actively calls ContextCompat.startForegroundService() when isPlaying is true.
+     * Backward-compatible hook called by Pawtify web app when playback starts or pauses.
      */
     @JavascriptInterface
     fun updatePlaybackState(isPlaying: Boolean) {
-        mainHandler.post {
-            if (isPlaying) {
-                val title = cachedTitle?.takeIf { it.isNotBlank() } ?: "Now Playing"
-                val artist = cachedArtist.orEmpty()
-                val artworkUrl = cachedArtworkUrl
-
-                // Actively launch MediaPlaybackService as a Foreground Service
-                val intent = Intent(context, MediaPlaybackService::class.java).apply {
-                    action = MediaPlaybackService.ACTION_START_WITH_METADATA
-                    putExtra(MediaPlaybackService.EXTRA_TITLE, title)
-                    putExtra(MediaPlaybackService.EXTRA_ARTIST, artist)
-                    putExtra(MediaPlaybackService.EXTRA_ARTWORK_URL, artworkUrl)
-                    putExtra(MediaPlaybackService.EXTRA_IS_PLAYING, true)
-                }
-                try {
-                    ContextCompat.startForegroundService(context, intent)
-                } catch (e: Exception) {
-                    try { context.startService(intent) } catch (ignored: Exception) {}
-                }
-
-                MediaPlaybackService.activeInstance?.let { service ->
-                    service.onTrackInfoChanged(title, artist, artworkUrl)
-                    service.onPlaybackStateChanged(true)
-                }
-            } else {
-                // If paused, update active service notification
-                MediaPlaybackService.activeInstance?.onPlaybackStateChanged(false)
-            }
-        }
+        onMediaSessionPlaybackState(if (isPlaying) "playing" else "paused")
     }
 
     /**
-     * Explicit stop/clear callback called by the web app when playback is dismissed.
+     * Backward-compatible hook called when playback stops completely.
      */
     @JavascriptInterface
     fun stopPlayback() {
-        clearCache()
-        mainHandler.post {
-            MediaPlaybackService.stopService(context)
-        }
+        onMediaSessionPlaybackState("none")
     }
 
     /**
@@ -122,13 +177,13 @@ class WebAppInterface(
     fun getVersion(): String = "1.0.0"
 
     /**
-     * Optional toast helper for web app debugging / notifications.
+     * Optional toast helper for web app feedback.
      */
     @JavascriptInterface
     fun showToast(message: String?) {
         if (!message.isNullOrBlank()) {
             mainHandler.post {
-                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
             }
         }
     }

@@ -120,7 +120,28 @@ export function stopBackgroundAudio() {
 
 export function wireMediaSessionActionHandlers() {
   try {
-    if (typeof window === 'undefined' || typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    // Always register window hooks for native Android notification / Dynamic Island actions
+    window.onAndroidPlayPause = () => {
+      try { togglePlay(); } catch (e) {}
+    };
+    window.onAndroidPlay = () => {
+      try { if (!state.isPlaying) togglePlay(); } catch (e) {}
+    };
+    window.onAndroidPause = () => {
+      try { if (state.isPlaying) pause(); } catch (e) {}
+    };
+    window.onAndroidNext = () => {
+      try { nextTrack(); } catch (e) {}
+    };
+    window.onAndroidPrevious = () => {
+      try { previousTrack(); } catch (e) {}
+    };
+
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
       return;
     }
 
@@ -215,25 +236,6 @@ export function wireMediaSessionActionHandlers() {
         // Ignored: specific action might not be supported in current browser
       }
     }
-
-    // Register window hooks for native Android notification actions
-    if (typeof window !== 'undefined') {
-      window.onAndroidPlayPause = () => {
-        try { togglePlay(); } catch (e) {}
-      };
-      window.onAndroidPlay = () => {
-        try { if (!state.isPlaying) togglePlay(); } catch (e) {}
-      };
-      window.onAndroidPause = () => {
-        try { if (state.isPlaying) pause(); } catch (e) {}
-      };
-      window.onAndroidNext = () => {
-        try { nextTrack(); } catch (e) {}
-      };
-      window.onAndroidPrevious = () => {
-        try { previousTrack(); } catch (e) {}
-      };
-    }
   } catch (err) {
     console.warn('Safe wireMediaSessionActionHandlers caught:', err);
   }
@@ -246,13 +248,26 @@ try {
 
 export function updateMediaSession(song) {
   try {
-    if (typeof window === 'undefined' || typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
+    if (typeof window === 'undefined') {
       return;
     }
+    const hasMediaSession = typeof navigator !== 'undefined' && 'mediaSession' in navigator && navigator.mediaSession;
+
     if (!song) {
-      try {
-        navigator.mediaSession.playbackState = 'none';
-      } catch (e) {}
+      if (hasMediaSession) {
+        try {
+          navigator.mediaSession.playbackState = 'none';
+        } catch (e) {}
+      }
+      if (window.AndroidBridge) {
+        try {
+          if (typeof window.AndroidBridge.stopPlayback === 'function') {
+            window.AndroidBridge.stopPlayback();
+          } else if (typeof window.AndroidBridge.onMediaSessionPlaybackState === 'function') {
+            window.AndroidBridge.onMediaSessionPlaybackState('none');
+          }
+        } catch (e) {}
+      }
       return;
     }
 
@@ -262,39 +277,53 @@ export function updateMediaSession(song) {
     const artwork192 = getOptimizedArtwork(rawCover, 192);
     const artwork96 = getOptimizedArtwork(rawCover, 96);
 
-    if (typeof window.MediaMetadata === 'function') {
-      try {
-        navigator.mediaSession.metadata = new window.MediaMetadata({
-          title: song.title || 'Unknown Title',
-          artist: song.artist || 'Unknown Artist',
-          album: song.album || 'Pawtify Music',
-          artwork: [
-            { src: artwork96, sizes: '96x96', type: 'image/jpeg' },
-            { src: artwork192, sizes: '192x192', type: 'image/jpeg' },
-            { src: artwork256, sizes: '256x256', type: 'image/jpeg' },
-            { src: artwork512, sizes: '512x512', type: 'image/jpeg' },
-          ],
-        });
-      } catch (err) {
-        console.warn('Failed to set MediaMetadata:', err);
+    if (hasMediaSession) {
+      if (typeof window.MediaMetadata === 'function') {
+        try {
+          navigator.mediaSession.metadata = new window.MediaMetadata({
+            title: song.title || 'Unknown Title',
+            artist: song.artist || 'Unknown Artist',
+            album: song.album || 'Pawtify Music',
+            artwork: [
+              { src: artwork96, sizes: '96x96', type: 'image/jpeg' },
+              { src: artwork192, sizes: '192x192', type: 'image/jpeg' },
+              { src: artwork256, sizes: '256x256', type: 'image/jpeg' },
+              { src: artwork512, sizes: '512x512', type: 'image/jpeg' },
+            ],
+          });
+        } catch (err) {
+          console.warn('Failed to set MediaMetadata:', err);
+        }
       }
+
+      try {
+        navigator.mediaSession.playbackState = state.isPlaying ? 'playing' : 'paused';
+      } catch (e) {}
     }
 
-    try {
-      navigator.mediaSession.playbackState = state.isPlaying ? 'playing' : 'paused';
-    } catch (e) {}
-
-    // Safely wire action handlers (only when track is active)
+    // Safely wire action handlers (always registers Android window hooks too)
     wireMediaSessionActionHandlers();
 
-    // Notify native Android wrapper bridge if running inside WebView
-    if (typeof window !== 'undefined' && window.AndroidBridge) {
+    // Always notify native Android wrapper bridge directly (even if WebView lacks navigator.mediaSession)
+    if (window.AndroidBridge) {
       try {
-        window.AndroidBridge.updateTrackInfo(
-          song.title || 'Unknown',
-          song.artist || 'Unknown',
-          artwork512
-        );
+        const absoluteArtwork = (() => {
+          try { return new URL(artwork512, window.location.href).href; } catch (e) { return artwork512; }
+        })();
+        if (typeof window.AndroidBridge.onMediaSessionMetadata === 'function') {
+          window.AndroidBridge.onMediaSessionMetadata(
+            song.title || 'Unknown Title',
+            song.artist || 'Unknown Artist',
+            song.album || 'Pawtify Music',
+            absoluteArtwork
+          );
+        } else if (typeof window.AndroidBridge.updateTrackInfo === 'function') {
+          window.AndroidBridge.updateTrackInfo(
+            song.title || 'Unknown Title',
+            song.artist || 'Unknown Artist',
+            absoluteArtwork
+          );
+        }
         window.AndroidBridge.updatePlaybackState(Boolean(state.isPlaying));
       } catch (e) {}
     }
@@ -321,6 +350,7 @@ export function onPlayerReady(event) {
 }
 
 let lastSaveTime = 0;
+let lastAndroidPositionSync = 0;
 
 export function startYTPoll() {
   if (globals.ytPollInterval) clearInterval(globals.ytPollInterval);
@@ -341,19 +371,40 @@ export function startYTPoll() {
         const dur = globals.ytPlayer.getDuration();
         if (dur && dur > 0) state.duration = dur;
 
-        // Keep OS lock screen progress position synchronized
-        if (
-          'mediaSession' in navigator &&
-          'setPositionState' in navigator.mediaSession &&
-          state.duration > 0
-        ) {
-          try {
-            navigator.mediaSession.setPositionState({
-              duration: Math.max(1, state.duration),
-              playbackRate: 1,
-              position: Math.max(0, Math.min(state.progress, state.duration)),
-            });
-          } catch (e) {}
+        // Keep OS lock screen & Dynamic Island progress position synchronized
+        if (state.duration > 0) {
+          const safeDuration = Math.max(1, state.duration);
+          const safePosition = Math.max(0, Math.min(state.progress, safeDuration));
+          if (
+            typeof navigator !== 'undefined' &&
+            'mediaSession' in navigator &&
+            navigator.mediaSession &&
+            'setPositionState' in navigator.mediaSession
+          ) {
+            try {
+              navigator.mediaSession.setPositionState({
+                duration: safeDuration,
+                playbackRate: 1,
+                position: safePosition,
+              });
+            } catch (e) {}
+          }
+          const posNow = Date.now();
+          if (
+            typeof window !== 'undefined' &&
+            window.AndroidBridge &&
+            typeof window.AndroidBridge.onMediaSessionPositionState === 'function' &&
+            posNow - lastAndroidPositionSync >= 1000
+          ) {
+            lastAndroidPositionSync = posNow;
+            try {
+              window.AndroidBridge.onMediaSessionPositionState(
+                Math.round(safeDuration * 1000),
+                Math.round(safePosition * 1000),
+                1.0
+              );
+            } catch (e) {}
+          }
         }
 
         const now = Date.now();
@@ -375,7 +426,10 @@ export function onPlayerStateChange(event) {
     globals.isFallingBack = false;
     state.isPlaying = true;
     state.isLoading = false;
-    if (state.currentSong) state.currentSong._triedFallback = false;
+    if (state.currentSong) {
+      state.currentSong._triedFallback = false;
+      updateMediaSession(state.currentSong);
+    }
     updateDynamicNowPlayingTheme(state.currentSong, true);
     try {
       if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {

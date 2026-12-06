@@ -170,6 +170,9 @@ export async function togglePlay() {
     }
     state.isPlaying = true;
     updateDynamicNowPlayingTheme(state.currentSong, true);
+    try {
+      updateMediaSession(state.currentSong);
+    } catch (e) {}
     if ('mediaSession' in navigator) {
       try {
         navigator.mediaSession.playbackState = 'playing';

@@ -1,23 +1,19 @@
 package meow.pawtify.pawjects
 
 import android.Manifest
-import android.animation.ObjectAnimator
 import android.annotation.SuppressLint
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
-import android.view.animation.AccelerateDecelerateInterpolator
 import android.webkit.ConsoleMessage
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -27,67 +23,78 @@ import android.webkit.WebViewClient
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.animation.doOnEnd
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONObject
 
 /**
- * Main Activity wrapping the hosted Pawtify PWA inside an optimized Android WebView.
+ * Main Activity hosting the Pawtify web application inside an edge-to-edge Android WebView.
  *
- * Implements:
- * 1. Native AndroidX SplashScreen with a smooth 500ms alpha fade-out transition.
- * 2. True edge-to-edge layout with transparent navigation bar and 0 bottom padding gap.
- * 3. Bulletproof JavaScript playback observer that reliably detects mediaSession state
- *    and launches the Foreground Service.
- * 4. Precise Media Controls via direct JavaScript evaluation (NO KeyEvents).
+ * Injects full document-start Web Notifications and `navigator.mediaSession` / `MediaMetadata`
+ * polyfills so Pawtify (including the live hosted site) always pushes track metadata, artwork,
+ * playback state, and live progress to [PawtifyMediaPlaybackService] for system notifications
+ * and Dynamic Island / Live Capsule display.
  */
 class MainActivity : AppCompatActivity() {
 
     companion object {
         const val TARGET_WEB_URL = "https://pawtify-meow.vercel.app/"
+        private const val TRUSTED_HOST = "pawtify-meow.vercel.app"
+        private const val PREFS_NAME = "pawtify_android_prefs"
+        private const val KEY_PROMPTED_NOTIFICATIONS = "prompted_notifications_once"
     }
+
+    private data class PendingWebNotification(
+        val title: String,
+        val body: String,
+        val iconUrl: String?,
+        val tag: String?,
+        val ongoing: Boolean = false
+    )
 
     private lateinit var webView: BackgroundWebView
+    private lateinit var webNotificationManager: WebNotificationManager
 
-    // Broadcast receiver to route Media Actions from MediaPlaybackService into the WebView
-    private val mediaActionReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == MediaPlaybackService.ACTION_BROADCAST_MEDIA_KEY) {
-                val action = intent.getStringExtra(MediaPlaybackService.EXTRA_ACTION) ?: ""
-                dispatchMediaActionToWebView(action)
-            }
-        }
-    }
+    private var pendingWebNotification: PendingWebNotification? = null
+    private var notificationPermissionDeniedThisSession = false
 
     private val requestNotificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
-            // Handled passively; notification is shown when playback begins
+            val effectiveGranted = isGranted || hasNotificationPermission()
+            notificationPermissionDeniedThisSession = !effectiveGranted
+            val permissionResult = if (effectiveGranted) "granted" else "denied"
+
+            // Resolve any pending JS Notification.requestPermission() promises
+            if (::webView.isInitialized) {
+                webView.evaluateJavascript(
+                    "window.__pawtifyResolveNotificationPermission && window.__pawtifyResolveNotificationPermission(${JSONObject.quote(permissionResult)});",
+                    null
+                )
+            }
+
+            // Deliver any queued web notification
+            val pending = pendingWebNotification
+            pendingWebNotification = null
+            if (effectiveGranted && pending != null) {
+                webNotificationManager.postWebNotification(
+                    pending.title,
+                    pending.body,
+                    pending.iconUrl,
+                    pending.tag,
+                    pending.ongoing
+                )
+            }
+
+            // Deliver any queued active media playback notification
+            webNotificationManager.onNotificationPermissionResult(effectiveGranted)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Install AndroidX SplashScreen before super.onCreate() and setContentView()
-        val splashScreen = installSplashScreen()
-
-        // Smooth exit animation: fade out the splash screen over 500ms before removing it
-        splashScreen.setOnExitAnimationListener { splashScreenViewProvider ->
-            val fadeOut = ObjectAnimator.ofFloat(
-                splashScreenViewProvider.view,
-                View.ALPHA,
-                1f,
-                0f
-            ).apply {
-                interpolator = AccelerateDecelerateInterpolator()
-                duration = 500L
-                doOnEnd {
-                    splashScreenViewProvider.remove()
-                }
-            }
-            fadeOut.start()
-        }
-
         // True edge-to-edge rendering BEFORE setContentView()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.navigationBarColor = Color.TRANSPARENT
@@ -105,16 +112,46 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         webView = findViewById(R.id.webView)
+        webNotificationManager = WebNotificationManager(
+            context = this,
+            hasNotificationPermission = { hasNotificationPermission() },
+            onRequestPermissionForMedia = { requestNotificationPermissionOnPrompt() },
+            onRequestTrackMetadataFromWeb = { requestTrackMetadataSyncFromWebApp() },
+            onMediaAction = { action, seekTimeSeconds ->
+                dispatchMediaActionToWebApp(action, seekTimeSeconds)
+            }
+        )
+
+        // Register notification channels immediately so Android Settings -> Notifications
+        // always shows Pawtify's Media Playback & Web Notification channels cleanly.
+        webNotificationManager.ensureChannelsCreated()
 
         setupEdgeToEdgeInsets()
         setupWebView()
         setupBackNavigation()
-        setupMediaActionListener()
 
-        createNotificationChannel()
-        checkAndRequestNotificationPermission()
+        // Ensure Android 13+ runtime POST_NOTIFICATIONS permission is requested cleanly once
+        // if not yet granted so both App Info -> Permissions and Notifications stay in sync.
+        ensureNotificationPermissionOnFirstLaunch()
 
         handleIncomingIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val grantedNow = hasNotificationPermission()
+        if (grantedNow) {
+            notificationPermissionDeniedThisSession = false
+        }
+        if (::webNotificationManager.isInitialized) {
+            webNotificationManager.onAppResumed(grantedNow)
+        }
+        if (::webView.isInitialized && grantedNow) {
+            webView.evaluateJavascript(
+                "window.__pawtifyResolveNotificationPermission && window.__pawtifyResolveNotificationPermission('granted');",
+                null
+            )
+        }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -123,10 +160,33 @@ class MainActivity : AppCompatActivity() {
         handleIncomingIntent(intent)
     }
 
+    private fun ensureNotificationPermissionOnFirstLaunch() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val runtimeGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (runtimeGranted) return
+
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_PROMPTED_NOTIFICATIONS, false)) {
+            prefs.edit().putBoolean(KEY_PROMPTED_NOTIFICATIONS, true).apply()
+            requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     private fun handleIncomingIntent(intent: Intent?) {
+        val clickedTag = intent?.getStringExtra(WebNotificationManager.EXTRA_NOTIFICATION_TAG)
+        if (!clickedTag.isNullOrEmpty() && ::webView.isInitialized) {
+            webView.evaluateJavascript(
+                "window.__pawtifyOnNotificationClick && window.__pawtifyOnNotificationClick(${JSONObject.quote(clickedTag)});",
+                null
+            )
+        }
+
         val appLinkData = intent?.data
         if (appLinkData != null && "https".equals(appLinkData.scheme, ignoreCase = true)
-            && "pawtify-meow.vercel.app".equals(appLinkData.host, ignoreCase = true)
+            && TRUSTED_HOST.equals(appLinkData.host, ignoreCase = true)
         ) {
             webView.loadUrl(appLinkData.toString())
         } else {
@@ -148,7 +208,7 @@ class MainActivity : AppCompatActivity() {
             val insets = windowInsets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            // Crucial: Bottom padding set specifically to 0 to eliminate any navigation bar gap
+            // Bottom padding is 0 so the web app controls sit flush above the transparent nav bar
             view.setPadding(insets.left, insets.top, insets.right, 0)
             windowInsets
         }
@@ -168,19 +228,45 @@ class MainActivity : AppCompatActivity() {
         webView.isVerticalScrollBarEnabled = false
         webView.isHorizontalScrollBarEnabled = false
 
-        // Bridge registration
         webView.addJavascriptInterface(WebAppInterface(this), "AndroidBridge")
 
-        // Clean WebViewClient without native progress spinners; webapp's skeleton loader handles UX
+        // Install document-start script BEFORE any web page script runs so
+        // window.Notification, window.MediaMetadata, and navigator.mediaSession exist
+        // immediately when Pawtify's ES modules initialize.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            runCatching {
+                WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    buildBridgeBootstrapScript(),
+                    setOf("*")
+                )
+            }
+        }
+
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 return false
             }
 
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                injectWebAppBridges(view)
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                // Inject real-time passive observer
-                injectMediaSessionObserver()
+                injectWebAppBridges(view)
+                view?.evaluateJavascript(
+                    """
+                    (function() {
+                        window.isAndroidContainer = true;
+                        if (typeof window.onAndroidReady === 'function') {
+                            try { window.onAndroidReady(); } catch (e) {}
+                        }
+                    })();
+                    """.trimIndent(),
+                    null
+                )
             }
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -189,160 +275,417 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                val originHost = request.origin?.host
+                if (TRUSTED_HOST.equals(originHost, ignoreCase = true)) {
+                    val allowedResources = request.resources.filter { resource ->
+                        resource == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID ||
+                            resource == PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                    }.toTypedArray()
+                    if (allowedResources.isNotEmpty()) {
+                        request.grant(allowedResources)
+                        return
+                    }
+                }
+                request.deny()
+            }
+
             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
                 return super.onConsoleMessage(consoleMessage)
             }
         }
     }
 
-    /**
-     * Dispatches media actions directly to the WebView via JavaScript evaluation.
-     * Absolutely NO KeyEvents are dispatched, preventing accidental clicks on focused DOM elements.
-     */
-    private fun dispatchMediaActionToWebView(action: String) {
-        val jsScript = when (action) {
-            MediaPlaybackService.ACTION_PLAY -> """
-                (function() {
-                    try {
-                        if (window.onAndroidPlay) { window.onAndroidPlay(); }
-                        else if (window.onAndroidPlayPause) { window.onAndroidPlayPause(); }
-                        else { document.querySelector('video, audio')?.play(); }
-                    } catch (e) {}
-                })();
-            """.trimIndent()
-
-            MediaPlaybackService.ACTION_PAUSE -> """
-                (function() {
-                    try {
-                        if (window.onAndroidPause) { window.onAndroidPause(); }
-                        else if (window.onAndroidPlayPause) { window.onAndroidPlayPause(); }
-                        else { document.querySelector('video, audio')?.pause(); }
-                    } catch (e) {}
-                })();
-            """.trimIndent()
-
-            MediaPlaybackService.ACTION_TOGGLE -> """
-                (function() {
-                    try {
-                        if (window.onAndroidPlayPause) { window.onAndroidPlayPause(); }
-                        else {
-                            var media = document.querySelector('video, audio');
-                            if (media) {
-                                if (media.paused) media.play(); else media.pause();
-                            }
-                        }
-                    } catch (e) {}
-                })();
-            """.trimIndent()
-
-            MediaPlaybackService.ACTION_NEXT -> """
-                (function() {
-                    try {
-                        if (window.onAndroidNext) { window.onAndroidNext(); }
-                    } catch (e) {}
-                })();
-            """.trimIndent()
-
-            MediaPlaybackService.ACTION_PREVIOUS -> """
-                (function() {
-                    try {
-                        if (window.onAndroidPrevious) { window.onAndroidPrevious(); }
-                    } catch (e) {}
-                })();
-            """.trimIndent()
-
-            else -> null
-        }
-
-        if (jsScript != null) {
-            webView.post {
-                webView.evaluateJavascript(jsScript, null)
-            }
-        }
-    }
-
-    private fun setupMediaActionListener() {
-        // Direct listener callback from MediaPlaybackService
-        MediaPlaybackService.mediaActionListener = { action ->
-            dispatchMediaActionToWebView(action)
-        }
-
-        // Broadcast receiver for inter-process or detached events
-        val filter = IntentFilter(MediaPlaybackService.ACTION_BROADCAST_MEDIA_KEY)
-        ContextCompat.registerReceiver(
-            this,
-            mediaActionReceiver,
-            filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
+    private fun injectWebAppBridges(view: WebView?) {
+        view?.evaluateJavascript(buildBridgeBootstrapScript(), null)
     }
 
     /**
-     * Injects a bulletproof JavaScript observer in onPageFinished.
-     * Constantly checks navigator.mediaSession every 1000ms:
-     * - If playing: grabs metadata, passes to updateTrackInfo, and calls updatePlaybackState(true)
-     * - If paused: calls updatePlaybackState(false)
+     * Builds the idempotent Chrome-parity polyfill script for Android WebView:
+     * 1. `window.Notification` & `ServiceWorkerRegistration.prototype.showNotification`
+     * 2. Complete `window.MediaMetadata` & `navigator.mediaSession` polyfill (Android WebView
+     *    does not implement `navigator.mediaSession` natively, so polyfilling it ensures both
+     *    the live hosted web app and local assets push track metadata, artwork, playback state,
+     *    position state, and transport action handlers to Android!).
+     * 3. DOM metadata fallback (`window.__pawtifySyncTrackFromDom`) so even resumed tracks
+     *    always supply title, artist, and cover art to the Dynamic Island notification.
      */
-    private fun injectMediaSessionObserver() {
-        val script = """
+    private fun buildBridgeBootstrapScript(): String {
+        return """
             (function() {
-                function getArtworkUrl(artwork) {
-                    if (!artwork) return '';
-                    if (Array.isArray(artwork) && artwork.length > 0) {
-                        var item = artwork[artwork.length - 1] || artwork[0];
-                        return (item && item.src) ? item.src : (typeof item === 'string' ? item : '');
-                    }
-                    return typeof artwork === 'string' ? artwork : '';
-                }
-
-                function checkMediaSessionPlayback() {
-                    if (!window.AndroidBridge) return;
-                    try {
-                        if ('mediaSession' in navigator) {
-                            var pState = navigator.mediaSession.playbackState;
-                            if (pState === 'playing') {
-                                var meta = navigator.mediaSession.metadata;
-                                var title = (meta && meta.title) ? meta.title : 'Now Playing';
-                                var artist = (meta && meta.artist) ? meta.artist : '';
-                                var artworkUrl = (meta && meta.artwork) ? getArtworkUrl(meta.artwork) : '';
-
-                                window.AndroidBridge.updateTrackInfo(title, artist, artworkUrl);
-                                window.AndroidBridge.updatePlaybackState(true);
-                            } else if (pState === 'paused') {
-                                window.AndroidBridge.updatePlaybackState(false);
-                            }
-                        }
-                    } catch (e) {
-                        console.warn('[Pawtify Bridge] checkMediaSessionPlayback error:', e);
-                    }
-                }
-
-                if (!window.__pawtify_playback_observer_interval) {
-                    window.__pawtify_playback_observer_interval = setInterval(checkMediaSessionPlayback, 1000);
-                }
-                checkMediaSessionPlayback();
-
-                // Capturing event listeners for instant state changes
-                document.addEventListener('play', checkMediaSessionPlayback, true);
-                document.addEventListener('playing', checkMediaSessionPlayback, true);
-                document.addEventListener('pause', function() {
-                    if (window.AndroidBridge) {
-                        try { window.AndroidBridge.updatePlaybackState(false); } catch (e) {}
-                    }
-                }, true);
-                document.addEventListener('ended', function() {
-                    if (window.AndroidBridge) {
-                        try { window.AndroidBridge.updatePlaybackState(false); } catch (e) {}
-                    }
-                }, true);
-
+                if (window.__pawtifyBridgeInstalled || !window.AndroidBridge) return;
+                window.__pawtifyBridgeInstalled = true;
                 window.isAndroidContainer = true;
-                if (window.onAndroidReady) {
-                    try { window.onAndroidReady(); } catch (e) {}
+
+                // -----------------------------------------------------------------
+                // 1. Web Notifications API & ServiceWorker showNotification Bridge
+                // -----------------------------------------------------------------
+                var pendingPermissionResolvers = [];
+                var activeNotificationsByTag = Object.create(null);
+
+                window.__pawtifyResolveNotificationPermission = function(status) {
+                    var resolvers = pendingPermissionResolvers.splice(0, pendingPermissionResolvers.length);
+                    for (var i = 0; i < resolvers.length; i++) {
+                        try { resolvers[i](status); } catch (e) {}
+                    }
+                };
+
+                window.__pawtifyOnNotificationClick = function(tag) {
+                    var n = activeNotificationsByTag[tag];
+                    if (n && typeof n.onclick === 'function') {
+                        try { n.onclick({ target: n }); } catch (e) {}
+                    }
+                };
+
+                function resolveAbsoluteUrl(url) {
+                    if (!url || typeof url !== 'string') return '';
+                    try {
+                        return new URL(url, window.location.href).href;
+                    } catch (e) {
+                        return url;
+                    }
+                }
+
+                function PawtifyNotification(title, options) {
+                    options = options || {};
+                    this.title = String(title || '');
+                    this.body = options.body ? String(options.body) : '';
+                    this.icon = options.icon ? resolveAbsoluteUrl(options.icon) : '';
+                    this.tag = options.tag ? String(options.tag) : ('pawtify_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7));
+                    this.data = options.data || null;
+                    this.onclick = null;
+                    this.onclose = null;
+                    this.onshow = null;
+                    this.onerror = null;
+
+                    activeNotificationsByTag[this.tag] = this;
+
+                    try {
+                        if (options.ongoing && typeof window.AndroidBridge.showLiveNotification === 'function') {
+                            window.AndroidBridge.showLiveNotification(this.title, this.body, this.icon, this.tag);
+                        } else {
+                            window.AndroidBridge.showWebNotification(this.title, this.body, this.icon, this.tag);
+                        }
+                        var self = this;
+                        setTimeout(function() {
+                            if (typeof self.onshow === 'function') {
+                                try { self.onshow({ target: self }); } catch (e) {}
+                            }
+                        }, 0);
+                    } catch (e) {
+                        if (typeof this.onerror === 'function') {
+                            try { this.onerror(e); } catch (err) {}
+                        }
+                    }
+                }
+
+                PawtifyNotification.prototype.close = function() {
+                    try {
+                        window.AndroidBridge.closeWebNotification(this.tag);
+                        delete activeNotificationsByTag[this.tag];
+                        if (typeof this.onclose === 'function') {
+                            this.onclose({ target: this });
+                        }
+                    } catch (e) {}
+                };
+
+                Object.defineProperty(PawtifyNotification, 'permission', {
+                    get: function() {
+                        try {
+                            return String(window.AndroidBridge.getNotificationPermission() || 'default');
+                        } catch (e) {
+                            return 'default';
+                        }
+                    },
+                    configurable: true
+                });
+
+                PawtifyNotification.requestPermission = function(callback) {
+                    return new Promise(function(resolve) {
+                        var finish = function(result) {
+                            if (typeof callback === 'function') {
+                                try { callback(result); } catch (e) {}
+                            }
+                            resolve(result);
+                        };
+                        var current = PawtifyNotification.permission;
+                        if (current === 'granted') {
+                            finish('granted');
+                            return;
+                        }
+                        pendingPermissionResolvers.push(finish);
+                        try {
+                            window.AndroidBridge.requestNotificationPermission();
+                        } catch (e) {
+                            finish('denied');
+                        }
+                    });
+                };
+
+                try {
+                    window.Notification = PawtifyNotification;
+                } catch (e) {}
+
+                if (typeof ServiceWorkerRegistration !== 'undefined' && ServiceWorkerRegistration.prototype) {
+                    var origShowNotification = ServiceWorkerRegistration.prototype.showNotification;
+                    ServiceWorkerRegistration.prototype.showNotification = function(title, options) {
+                        options = options || {};
+                        try {
+                            var icon = options.icon ? resolveAbsoluteUrl(options.icon) : '';
+                            var tag = options.tag ? String(options.tag) : '';
+                            window.AndroidBridge.showWebNotification(
+                                String(title || ''),
+                                options.body ? String(options.body) : '',
+                                icon,
+                                tag
+                            );
+                            return Promise.resolve();
+                        } catch (e) {
+                            if (typeof origShowNotification === 'function') {
+                                return origShowNotification.call(this, title, options);
+                            }
+                            return Promise.reject(e);
+                        }
+                    };
+                }
+
+                // -----------------------------------------------------------------
+                // 2. Full MediaMetadata & navigator.mediaSession Polyfill / Bridge
+                // -----------------------------------------------------------------
+                var mediaHandlers = Object.create(null);
+
+                function pickBestArtwork(artworkList) {
+                    if (!Array.isArray(artworkList) || artworkList.length === 0) return '';
+                    var best = artworkList[artworkList.length - 1];
+                    return best && best.src ? resolveAbsoluteUrl(best.src) : '';
+                }
+
+                function pushMetadataToAndroid(value) {
+                    if (!value) return;
+                    try {
+                        window.AndroidBridge.onMediaSessionMetadata(
+                            String(value.title || ''),
+                            String(value.artist || ''),
+                            String(value.album || ''),
+                            pickBestArtwork(value.artwork)
+                        );
+                    } catch (e) {}
+                }
+
+                // Read currently displayed track metadata from Pawtify's player DOM if needed
+                window.__pawtifySyncTrackFromDom = function() {
+                    try {
+                        var titleEl = document.querySelector('.mini-player-title, .player-bar-title, .fs-title');
+                        var artistEl = document.querySelector('.mini-player-artist, .player-bar-artist, .fs-artist');
+                        var coverEl = document.querySelector('.mini-player-cover, .player-bar-cover, .fs-cover');
+                        var title = titleEl ? (titleEl.textContent || '').trim() : '';
+                        var artist = artistEl ? (artistEl.textContent || '').trim() : '';
+                        var cover = coverEl && coverEl.src ? resolveAbsoluteUrl(coverEl.src) : '';
+                        if (title && title !== 'Not Playing') {
+                            window.AndroidBridge.onMediaSessionMetadata(title, artist || 'Pawtify', '', cover);
+                            return true;
+                        }
+                    } catch (e) {}
+                    return false;
+                };
+
+                window.__pawtifyDispatchMediaAction = function(action, seekTime) {
+                    try {
+                        var handler = mediaHandlers[action];
+                        if (typeof handler === 'function') {
+                            if (action === 'seekto' && typeof seekTime === 'number') {
+                                handler({ action: 'seekto', seekTime: seekTime, fastSeek: false });
+                            } else if (action === 'seekbackward' || action === 'seekforward') {
+                                handler({ action: action, seekOffset: 10 });
+                            } else {
+                                handler({ action: action });
+                            }
+                            return;
+                        }
+                        if ((action === 'seekbackward' || action === 'seekforward') && typeof seekTime === 'number' && typeof mediaHandlers['seekto'] === 'function') {
+                            mediaHandlers['seekto']({ action: 'seekto', seekTime: seekTime, fastSeek: false });
+                            return;
+                        }
+                        if (action === 'play' && typeof window.onAndroidPlay === 'function') {
+                            window.onAndroidPlay();
+                            return;
+                        } else if (action === 'pause' && typeof window.onAndroidPause === 'function') {
+                            window.onAndroidPause();
+                            return;
+                        } else if (action === 'nexttrack' && typeof window.onAndroidNext === 'function') {
+                            window.onAndroidNext();
+                            return;
+                        } else if (action === 'previoustrack' && typeof window.onAndroidPrevious === 'function') {
+                            window.onAndroidPrevious();
+                            return;
+                        } else if (action === 'stop' && typeof window.onAndroidPause === 'function') {
+                            window.onAndroidPause();
+                            return;
+                        }
+
+                        // Final DOM fallback if page handlers weren't registered yet
+                        var selector = null;
+                        if (action === 'play' || action === 'pause' || action === 'stop') {
+                            selector = '[data-action="toggle-play"]';
+                        } else if (action === 'nexttrack') {
+                            selector = '[data-action="next-track"]';
+                        } else if (action === 'previoustrack') {
+                            selector = '[data-action="prev-track"]';
+                        }
+                        if (selector) {
+                            var btn = document.querySelector(selector);
+                            if (btn && typeof btn.click === 'function') btn.click();
+                        }
+                    } catch (e) {}
+                };
+
+                if (typeof window.MediaMetadata !== 'function') {
+                    window.MediaMetadata = function MediaMetadata(init) {
+                        init = init || {};
+                        this.title = init.title ? String(init.title) : '';
+                        this.artist = init.artist ? String(init.artist) : '';
+                        this.album = init.album ? String(init.album) : '';
+                        this.artwork = Array.isArray(init.artwork) ? init.artwork : [];
+                    };
+                }
+
+                var hasNativeMediaSession = false;
+                try {
+                    hasNativeMediaSession = !!(navigator && 'mediaSession' in navigator && navigator.mediaSession && typeof MediaSession !== 'undefined' && MediaSession.prototype);
+                } catch (e) {
+                    hasNativeMediaSession = false;
+                }
+
+                if (hasNativeMediaSession) {
+                    var proto = MediaSession.prototype;
+                    var metaDesc = Object.getOwnPropertyDescriptor(proto, 'metadata');
+                    if (metaDesc && metaDesc.set && metaDesc.configurable) {
+                        Object.defineProperty(proto, 'metadata', {
+                            get: metaDesc.get,
+                            set: function(value) {
+                                metaDesc.set.call(this, value);
+                                pushMetadataToAndroid(value);
+                            },
+                            configurable: true
+                        });
+                    }
+
+                    var stateDesc = Object.getOwnPropertyDescriptor(proto, 'playbackState');
+                    if (stateDesc && stateDesc.set && stateDesc.configurable) {
+                        Object.defineProperty(proto, 'playbackState', {
+                            get: stateDesc.get,
+                            set: function(value) {
+                                stateDesc.set.call(this, value);
+                                try {
+                                    window.AndroidBridge.onMediaSessionPlaybackState(String(value || 'none'));
+                                } catch (e) {}
+                            },
+                            configurable: true
+                        });
+                    }
+
+                    if (typeof proto.setActionHandler === 'function') {
+                        var origSetActionHandler = proto.setActionHandler;
+                        proto.setActionHandler = function(action, handler) {
+                            if (typeof handler === 'function') {
+                                mediaHandlers[action] = handler;
+                            } else {
+                                delete mediaHandlers[action];
+                            }
+                            return origSetActionHandler.call(this, action, handler);
+                        };
+                    }
+
+                    if (typeof proto.setPositionState === 'function') {
+                        var origSetPositionState = proto.setPositionState;
+                        var lastPosSentAt = 0;
+                        proto.setPositionState = function(stateObj) {
+                            try {
+                                var now = Date.now();
+                                if (stateObj && typeof stateObj === 'object' && (now - lastPosSentAt >= 900)) {
+                                    lastPosSentAt = now;
+                                    var durMs = (typeof stateObj.duration === 'number' && isFinite(stateObj.duration))
+                                        ? Math.round(stateObj.duration * 1000) : -1;
+                                    var posMs = (typeof stateObj.position === 'number' && isFinite(stateObj.position))
+                                        ? Math.round(stateObj.position * 1000) : 0;
+                                    var rate = (typeof stateObj.playbackRate === 'number' && isFinite(stateObj.playbackRate))
+                                        ? stateObj.playbackRate : 1.0;
+                                    window.AndroidBridge.onMediaSessionPositionState(durMs, posMs, rate);
+                                }
+                            } catch (e) {}
+                            return origSetPositionState.call(this, stateObj);
+                        };
+                    }
+                } else if (typeof navigator !== 'undefined') {
+                    // Android WebView does not expose navigator.mediaSession natively:
+                    // install a standards-compliant polyfill backed directly by AndroidBridge!
+                    var _metadata = null;
+                    var _playbackState = 'none';
+                    var _lastPolyPosAt = 0;
+
+                    var polyfillSession = {
+                        setActionHandler: function(action, handler) {
+                            if (typeof handler === 'function') {
+                                mediaHandlers[action] = handler;
+                            } else {
+                                delete mediaHandlers[action];
+                            }
+                        },
+                        setPositionState: function(stateObj) {
+                            try {
+                                var now = Date.now();
+                                if (stateObj && typeof stateObj === 'object' && (now - _lastPolyPosAt >= 900)) {
+                                    _lastPolyPosAt = now;
+                                    var durMs = (typeof stateObj.duration === 'number' && isFinite(stateObj.duration))
+                                        ? Math.round(stateObj.duration * 1000) : -1;
+                                    var posMs = (typeof stateObj.position === 'number' && isFinite(stateObj.position))
+                                        ? Math.round(stateObj.position * 1000) : 0;
+                                    var rate = (typeof stateObj.playbackRate === 'number' && isFinite(stateObj.playbackRate))
+                                        ? stateObj.playbackRate : 1.0;
+                                    window.AndroidBridge.onMediaSessionPositionState(durMs, posMs, rate);
+                                }
+                            } catch (e) {}
+                        }
+                    };
+
+                    Object.defineProperty(polyfillSession, 'metadata', {
+                        get: function() { return _metadata; },
+                        set: function(value) {
+                            _metadata = value || null;
+                            pushMetadataToAndroid(_metadata);
+                        },
+                        configurable: true
+                    });
+
+                    Object.defineProperty(polyfillSession, 'playbackState', {
+                        get: function() { return _playbackState; },
+                        set: function(value) {
+                            _playbackState = String(value || 'none');
+                            if (_playbackState === 'playing' && !_metadata) {
+                                window.__pawtifySyncTrackFromDom();
+                            }
+                            try {
+                                window.AndroidBridge.onMediaSessionPlaybackState(_playbackState);
+                            } catch (e) {}
+                        },
+                        configurable: true
+                    });
+
+                    try {
+                        Object.defineProperty(navigator, 'mediaSession', {
+                            value: polyfillSession,
+                            configurable: true,
+                            enumerable: true
+                        });
+                    } catch (e) {
+                        try {
+                            navigator.mediaSession = polyfillSession;
+                        } catch (err) {}
+                    }
                 }
             })();
         """.trimIndent()
-        webView.evaluateJavascript(script, null)
     }
 
     private fun setupBackNavigation() {
@@ -362,47 +705,125 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = getString(R.string.notification_channel_name)
-            val descriptionText = getString(R.string.notification_channel_description)
-            val importance = NotificationManager.IMPORTANCE_LOW
-            val channel = NotificationChannel(MediaPlaybackService.CHANNEL_ID, name, importance).apply {
-                description = descriptionText
-                setShowBadge(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                setSound(null, null)
-                enableLights(false)
-                enableVibration(false)
-            }
-            val notificationManager = getSystemService(NotificationManager::class.java)
-            notificationManager?.createNotificationChannel(channel)
+    /**
+     * Checks both Android's runtime POST_NOTIFICATIONS permission AND
+     * [NotificationManagerCompat.areNotificationsEnabled] so users who enabled
+     * notifications directly in System Settings -> Notifications are recognized immediately.
+     */
+    private fun hasNotificationPermission(): Boolean {
+        val systemEnabled = NotificationManagerCompat.from(this).areNotificationsEnabled()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return systemEnabled
         }
+        val runtimeGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        return runtimeGranted || systemEnabled
     }
 
-    private fun checkAndRequestNotificationPermission() {
+    fun getWebNotificationPermissionState(): String {
+        if (hasNotificationPermission()) return "granted"
+        return if (notificationPermissionDeniedThisSession) "denied" else "default"
+    }
+
+    /**
+     * Prompts for Android 13+ notification permission when requested by the web app
+     * or when active playback starts without notification permission.
+     */
+    fun requestNotificationPermissionOnPrompt() {
+        if (hasNotificationPermission()) {
+            if (::webView.isInitialized) {
+                webView.evaluateJavascript(
+                    "window.__pawtifyResolveNotificationPermission && window.__pawtifyResolveNotificationPermission('granted');",
+                    null
+                )
+            }
+            webNotificationManager.onNotificationPermissionResult(true)
+            return
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val permission = Manifest.permission.POST_NOTIFICATIONS
-            val isGranted = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-            if (!isGranted) {
-                requestNotificationPermissionLauncher.launch(permission)
+            requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+
+        // On API < 33 when notifications are disabled in system settings, open app notification settings
+        openAppNotificationSettings()
+    }
+
+    fun showWebNotificationFromPage(
+        title: String,
+        body: String,
+        iconUrl: String?,
+        tag: String?,
+        ongoing: Boolean = false
+    ) {
+        if (!hasNotificationPermission()) {
+            if (!notificationPermissionDeniedThisSession && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pendingWebNotification = PendingWebNotification(title, body, iconUrl, tag, ongoing)
+                requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            return
+        }
+        webNotificationManager.postWebNotification(title, body, iconUrl, tag, ongoing)
+    }
+
+    fun closeWebNotificationFromPage(tag: String) {
+        webNotificationManager.closeWebNotification(tag)
+    }
+
+    fun openAppNotificationSettings() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", packageName, null)
             }
         }
+        runCatching { startActivity(intent) }
     }
 
-    override fun onPause() {
-        super.onPause()
+    fun onWebMediaMetadata(
+        title: String?,
+        artist: String?,
+        album: String?,
+        artworkUrl: String?
+    ) {
+        webNotificationManager.updateMediaMetadata(title, artist, album, artworkUrl)
     }
 
-    override fun onStop() {
-        super.onStop()
+    fun onWebMediaPlaybackState(playbackState: String?) {
+        webNotificationManager.updateMediaPlaybackState(playbackState)
+    }
+
+    fun onWebMediaPositionState(durationMs: Long, positionMs: Long, playbackRate: Float) {
+        webNotificationManager.updateMediaPositionState(durationMs, positionMs, playbackRate)
+    }
+
+    private fun requestTrackMetadataSyncFromWebApp() {
+        if (!::webView.isInitialized) return
+        webView.evaluateJavascript(
+            "window.__pawtifySyncTrackFromDom && window.__pawtifySyncTrackFromDom();",
+            null
+        )
+    }
+
+    private fun dispatchMediaActionToWebApp(action: String, seekTimeSeconds: Double?) {
+        if (!::webView.isInitialized) return
+        val seekArg = seekTimeSeconds?.toString() ?: "null"
+        webView.evaluateJavascript(
+            "window.__pawtifyDispatchMediaAction && window.__pawtifyDispatchMediaAction(${JSONObject.quote(action)}, $seekArg);",
+            null
+        )
     }
 
     override fun onDestroy() {
-        try {
-            unregisterReceiver(mediaActionReceiver)
-        } catch (ignored: Exception) {}
-        MediaPlaybackService.mediaActionListener = null
+        if (::webNotificationManager.isInitialized) {
+            webNotificationManager.release()
+        }
         super.onDestroy()
         webView.destroy()
     }

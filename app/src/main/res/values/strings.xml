@@ -1,11 +1,13 @@
 <resources>
     <string name="app_name">Pawtify</string>
     <string name="target_web_url">https://pawtify-meow.vercel.app/</string>
-    <string name="notification_channel_name">Media Playback</string>
-    <string name="notification_channel_description">Shows current track info and playback controls</string>
-    <string name="action_play">Play</string>
-    <string name="action_pause">Pause</string>
-    <string name="action_next">Next</string>
-    <string name="action_previous">Previous</string>
-    <string name="permission_post_notifications_rationale">Notification permission is required to display media controls in the status bar.</string>
+    <string name="notification_channel_name">Pawtify Notifications</string>
+    <string name="notification_channel_description">Notifications pushed by the Pawtify web app</string>
+    <string name="media_channel_name">Media Playback</string>
+    <string name="media_channel_description">Active media playback controls and Dynamic Island live playback card for Pawtify</string>
+    <string name="media_action_previous">Previous</string>
+    <string name="media_action_play">Play</string>
+    <string name="media_action_pause">Pause</string>
+    <string name="media_action_next">Next</string>
+    <string name="media_now_playing">Now Playing</string>
 </resources>
