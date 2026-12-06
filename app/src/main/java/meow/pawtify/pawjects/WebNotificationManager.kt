@@ -21,15 +21,14 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Coordinates Pawtify's Android notifications with universal Dynamic Island / Live Capsule support
- * without forcing notifications or permission prompts on app launch:
+ * Coordinates Pawtify's Android notifications with universal Dynamic Island / Live Capsule support:
  *
- * 1. Web Notifications (`window.Notification` and `ServiceWorkerRegistration.showNotification`)
- *    use a public high-visibility channel with ticker text and Android 16+ Live Updates metadata
- *    so alerts appear cleanly in system Dynamic Islands, Live Alerts, and third-party island apps.
- * 2. Media Playback Notifications (`navigator.mediaSession` + `AndroidBridge` hooks) delegate to
+ * 1. Registers both notification channels on startup so Android Settings -> Notifications
+ *    always displays Pawtify's channels cleanly without posting any notification until needed.
+ * 2. Web Notifications (`window.Notification` and `ServiceWorkerRegistration.showNotification`)
+ *    use a public high-visibility channel with ticker text and Android 16+ Live Updates metadata.
+ * 3. Media Playback Notifications (`navigator.mediaSession` + `AndroidBridge` hooks) delegate to
  *    [PawtifyMediaPlaybackService], a `foregroundServiceType="mediaPlayback"` MediaBrowserService
- *    that publishes an active MediaSession and `CATEGORY_TRANSPORT` MediaStyle notification
  *    recognized natively by Samsung Now Bar, HyperOS HyperIsland, OxygenOS/ColorOS Live Alerts,
  *    OriginOS Origin Island, MagicOS Magic Capsule, Android SystemUI, and dynamicSpot.
  */
@@ -37,6 +36,7 @@ class WebNotificationManager(
     private val context: Context,
     private val hasNotificationPermission: () -> Boolean,
     private val onRequestPermissionForMedia: () -> Unit,
+    private val onRequestTrackMetadataFromWeb: () -> Unit,
     private val onMediaAction: (action: String, seekTimeSeconds: Double?) -> Unit
 ) {
     companion object {
@@ -90,6 +90,15 @@ class WebNotificationManager(
                 userDismissedWhilePaused = true
             }
         }
+    }
+
+    /**
+     * Ensures both web and media notification channels exist immediately on app startup
+     * so Android's Settings -> Notifications page shows Pawtify's channels cleanly.
+     */
+    fun ensureChannelsCreated() {
+        ensureWebChannel()
+        PawtifyMediaPlaybackService.ensureMediaChannel(context)
     }
 
     private fun ensureWebChannel() {
@@ -222,7 +231,7 @@ class WebNotificationManager(
 
         if (nextTitle.isNotEmpty()) currentTitle = nextTitle
         if (nextArtist.isNotEmpty()) currentArtist = nextArtist
-        currentAlbum = nextAlbum
+        if (nextAlbum.isNotEmpty()) currentAlbum = nextAlbum
 
         val artworkChanged = nextArtworkUrl.isNotEmpty() && nextArtworkUrl != currentArtworkUrl
         if (artworkChanged) {
@@ -265,6 +274,9 @@ class WebNotificationManager(
             }
             "playing" -> {
                 userDismissedWhilePaused = false
+                if (currentTitle.isEmpty() && currentArtist.isEmpty()) {
+                    onRequestTrackMetadataFromWeb()
+                }
                 if (!hasNotificationPermission()) {
                     pendingMediaNotificationAfterPermission = true
                     if (!promptedMediaPermissionThisSession) {
@@ -302,11 +314,29 @@ class WebNotificationManager(
 
     fun onNotificationPermissionResult(granted: Boolean) {
         if (isReleased) return
-        if (granted && pendingMediaNotificationAfterPermission && currentPlaybackState == "playing") {
+        if (granted) {
             pendingMediaNotificationAfterPermission = false
-            showOrUpdateMediaNotification()
+            if (currentPlaybackState == "playing") {
+                showOrUpdateMediaNotification()
+            }
         } else {
             pendingMediaNotificationAfterPermission = false
+        }
+    }
+
+    /**
+     * Called from [MainActivity.onResume] so if the user enabled notifications in Android Settings
+     * and returned to Pawtify while audio is playing, the media notification & Dynamic Island
+     * appear immediately.
+     */
+    fun onAppResumed(permissionGrantedNow: Boolean) {
+        if (isReleased || !permissionGrantedNow) return
+        if (currentPlaybackState == "playing") {
+            pendingMediaNotificationAfterPermission = false
+            if (currentTitle.isEmpty() && currentArtist.isEmpty()) {
+                onRequestTrackMetadataFromWeb()
+            }
+            showOrUpdateMediaNotification()
         }
     }
 
@@ -327,10 +357,16 @@ class WebNotificationManager(
 
     private fun showOrUpdateMediaNotification() {
         if (isReleased || !hasNotificationPermission()) return
-        if (currentTitle.isEmpty() && currentArtist.isEmpty()) return
+
+        val isPlaying = currentPlaybackState == "playing"
+        // Never drop an active "playing" notification just because metadata is still arriving;
+        // request DOM metadata immediately and render with a clean fallback title until it arrives.
+        if (currentTitle.isEmpty() && currentArtist.isEmpty()) {
+            if (!isPlaying) return
+            onRequestTrackMetadataFromWeb()
+        }
 
         publishSnapshotToBridge()
-        val isPlaying = currentPlaybackState == "playing"
         PawtifyMediaPlaybackService.syncPlayback(context, requireForeground = isPlaying)
         isMediaNotificationVisible = true
     }

@@ -88,9 +88,30 @@ class PawtifyMediaPlaybackService : MediaBrowserServiceCompat() {
         private const val MEDIA_ROOT_ID = "pawtify_media_root"
         private const val SEEK_STEP_MS = 10_000L
 
+        fun ensureMediaChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = context.getSystemService(NotificationManager::class.java) ?: return
+                runCatching { nm.deleteNotificationChannel(LEGACY_MEDIA_CHANNEL_ID) }
+
+                val channel = NotificationChannel(
+                    MEDIA_CHANNEL_ID,
+                    context.getString(R.string.media_channel_name),
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = context.getString(R.string.media_channel_description)
+                    setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
+                    enableLights(false)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(channel)
+            }
+        }
+
         fun syncPlayback(context: Context, requireForeground: Boolean) {
             val running = MediaPlaybackBridge.activeService
-            if (running != null && !requireForeground) {
+            if (running != null) {
                 running.renderCurrentSnapshot()
                 return
             }
@@ -105,13 +126,13 @@ class PawtifyMediaPlaybackService : MediaBrowserServiceCompat() {
                     ContextCompat.startForegroundService(context, intent)
                 }.onFailure {
                     // Android 12+ background foreground-service restriction fallback
-                    running?.renderCurrentSnapshot()
+                    MediaPlaybackBridge.activeService?.renderCurrentSnapshot()
                 }
             } else {
                 runCatching {
                     context.startService(intent)
                 }.onFailure {
-                    running?.renderCurrentSnapshot()
+                    MediaPlaybackBridge.activeService?.renderCurrentSnapshot()
                 }
             }
         }
@@ -305,12 +326,16 @@ class PawtifyMediaPlaybackService : MediaBrowserServiceCompat() {
 
     fun renderCurrentSnapshot() {
         val snap = MediaPlaybackBridge.snapshot
-        if (snap.playbackState == "none" || (snap.title.isEmpty() && snap.artist.isEmpty())) {
+        if (snap.playbackState == "none") {
+            stopAndClearNotification()
+            return
+        }
+        if (snap.playbackState != "playing" && snap.title.isEmpty() && snap.artist.isEmpty()) {
             stopAndClearNotification()
             return
         }
 
-        ensureMediaChannel()
+        ensureMediaChannel(this)
         if (!mediaSession.isActive) {
             mediaSession.isActive = true
         }
@@ -371,29 +396,12 @@ class PawtifyMediaPlaybackService : MediaBrowserServiceCompat() {
     }
 
     private fun ensureMediaChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            // Clean up legacy IMPORTANCE_LOW channel so OEM Dynamic Islands see the v2 channel
-            runCatching { notificationManager.deleteNotificationChannel(LEGACY_MEDIA_CHANNEL_ID) }
-
-            val channel = NotificationChannel(
-                MEDIA_CHANNEL_ID,
-                getString(R.string.media_channel_name),
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = getString(R.string.media_channel_description)
-                setShowBadge(false)
-                setSound(null, null)
-                enableVibration(false)
-                enableLights(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            }
-            notificationManager.createNotificationChannel(channel)
-        }
+        ensureMediaChannel(this)
     }
 
     private fun updateSessionMetadata(snap: MediaPlaybackBridge.Snapshot) {
         val displayTitle = snap.title.ifEmpty { getString(R.string.app_name) }
-        val displayArtist = snap.artist
+        val displayArtist = snap.artist.ifEmpty { getString(R.string.media_now_playing) }
         val artwork = snap.artworkBitmap ?: defaultArtworkBitmap
 
         val metadataBuilder = MediaMetadataCompat.Builder()
@@ -455,7 +463,7 @@ class PawtifyMediaPlaybackService : MediaBrowserServiceCompat() {
     ): Notification {
         val isPlaying = snap.playbackState == "playing"
         val displayTitle = snap.title.ifEmpty { getString(R.string.app_name) }
-        val displayArtist = snap.artist
+        val displayArtist = snap.artist.ifEmpty { getString(R.string.media_now_playing) }
         val artwork = snap.artworkBitmap ?: defaultArtworkBitmap
 
         val tickerText = if (displayArtist.isNotEmpty()) {
