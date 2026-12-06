@@ -236,7 +236,7 @@ export async function loadRecommendations() {
   try {
     state.recommendedSongs = await getSongRecommendations(
       state.currentSong.id,
-      12
+      25
     );
     rememberSongs(state.recommendedSongs);
   } catch (error) {

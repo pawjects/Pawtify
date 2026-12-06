@@ -206,9 +206,8 @@ export function renderFullscreenPlayer(force = false) {
   let mainBodyContentHTML = '';
 
   if (!isLyricsActive) {
-    // Flagship MD3 Fullscreen Player (Flat against AMOLED Black, no shadow glow)
     mainBodyContentHTML = `
-      <div class="fs-cover-wrap" id="fs-cover-area">
+      <div class="fs-cover-wrap ${state.isPlaying ? 'is-playing' : ''}" id="fs-cover-area">
         <img class="fs-cover" id="fs-cover-img" src="${escapeHTML(coverUrl)}" alt="${escapeHTML(song.title)}" draggable="false" onerror="this.onerror=null;this.src='/assets/pawtify.png'" />
       </div>
 
@@ -275,7 +274,7 @@ export function renderFullscreenPlayer(force = false) {
            <button class="fs-nav-circle-btn" data-action="prev-track" type="button" aria-label="Previous">
              <span class="material-symbols-rounded">skip_previous</span>
            </button>
-           <button class="fs-play-btn-accent fs-play-btn-cyan" data-action="toggle-play" type="button" aria-label="Play/Pause">
+           <button class="fs-play-btn-accent fs-play-btn-cyan ${state.isPlaying ? 'is-playing' : ''}" data-action="toggle-play" type="button" aria-label="Play/Pause">
              ${state.isLoading ? '<span class="material-symbols-rounded play-loading-spinner">progress_activity</span>' : (state.isPlaying ? '<span class="material-symbols-rounded">pause</span>' : '<span class="material-symbols-rounded">play_arrow</span>')}
            </button>
            <button class="fs-nav-circle-btn" data-action="next-track" type="button" aria-label="Next">
@@ -449,12 +448,12 @@ export function openSleepTimerMenu() {
 
   sheet.innerHTML = `
     <div class="player-more-handle"></div>
-    <div class="player-more-header" style="justify-content: space-between;">
-      <button class="player-more-back-btn" data-action="open-player-more-sheet" type="button" aria-label="Back" style="background:none;border:none;color:#fff;font-size:1.1rem;cursor:pointer;padding:6px 8px;">
+    <div class="player-more-header player-more-sub-header">
+      <button class="player-more-back-btn" data-action="open-player-more-sheet" type="button" aria-label="Back">
         <span class="material-symbols-rounded">arrow_back</span>
       </button>
-      <div style="font-weight:700;font-size:0.95rem;color:#fff;">Sleep Timer (AOD)</div>
-      <div style="width:28px;"></div>
+      <div class="player-more-sub-title">Sleep Timer</div>
+      <div style="width:36px;"></div>
     </div>
 
     <div class="player-more-options-list">

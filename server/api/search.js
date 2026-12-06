@@ -4,6 +4,9 @@ const ytmusic = new YTMusic();
 let isYtMusicInitialized = false;
 let ytMusicInitPromise = null;
 
+let innertubeInstance = null;
+let innertubePromise = null;
+
 async function initYtMusic() {
   if (isYtMusicInitialized) return;
   if (!ytMusicInitPromise) {
@@ -21,13 +24,258 @@ async function initYtMusic() {
   return ytMusicInitPromise;
 }
 
+async function getInnertube() {
+  if (innertubeInstance) return innertubeInstance;
+  if (!innertubePromise) {
+    innertubePromise = import('youtubei.js')
+      .then(({ Innertube }) => Innertube.create({ retrieve_player: false }))
+      .then((instance) => {
+        innertubeInstance = instance;
+        console.log('Innertube (youtubei.js) initialized in search service');
+        return instance;
+      })
+      .catch((e) => {
+        innertubePromise = null;
+        console.warn('Failed to initialize Innertube:', e?.message || e);
+        return null;
+      });
+  }
+  return innertubePromise;
+}
+
 initYtMusic();
+getInnertube();
 
 function formatDurationString(seconds) {
-  if (!seconds) return '';
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  return m + ':' + s.toString().padStart(2, '0');
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return '';
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  }
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function parseDurationToSeconds(dur) {
+  if (typeof dur === 'number' && Number.isFinite(dur)) return Math.max(0, Math.round(dur));
+  if (typeof dur === 'string') {
+    const parts = dur.trim().split(':').map(Number);
+    if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+      return parts[0] * 60 + parts[1];
+    }
+    if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
+      return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    }
+  }
+  return 0;
+}
+
+function cleanText(val, fallback = '') {
+  if (val === null || val === undefined) return fallback;
+  const s = (typeof val === 'string' ? val : (val.text || String(val))).replace(/[\t\r\n]+/g, ' ').trim();
+  if (!s || s === 'undefined' || s === 'null' || s.startsWith('[object')) return fallback;
+  return s;
+}
+
+function extractBestThumb(thumbnails, fallbackVideoId = '') {
+  if (Array.isArray(thumbnails) && thumbnails.length > 0) {
+    // Pick highest resolution thumbnail
+    const sorted = [...thumbnails].filter((t) => t && t.url).sort((a, b) => (b.width || 0) - (a.width || 0));
+    if (sorted[0]?.url) return sorted[0].url;
+  }
+  return fallbackVideoId ? `https://i.ytimg.com/vi/${fallbackVideoId}/hqdefault.jpg` : '';
+}
+
+async function searchYouTubeVideos(query, limit = 24) {
+  const seen = new Set();
+  const mapped = [];
+
+  // 1. Primary: YouTube full video search via youtubei.js (returns official MVs, live shows, podcasts, all YouTube videos)
+  try {
+    const yt = await getInnertube();
+    if (yt) {
+      const res = await yt.search(query, { type: 'video' });
+      const rawVideos = Array.isArray(res?.videos) ? res.videos : [];
+      for (const v of rawVideos) {
+        const videoId = cleanText(v?.id);
+        if (!videoId || seen.has(videoId)) continue;
+        seen.add(videoId);
+
+        const durationSec = typeof v?.duration?.seconds === 'number'
+          ? v.duration.seconds
+          : parseDurationToSeconds(v?.duration?.text);
+        const durationStr = cleanText(v?.duration?.text) || formatDurationString(durationSec);
+        const title = cleanText(v?.title?.text || v?.title, 'Unknown Video');
+        const channel = cleanText(v?.author?.name, 'YouTube');
+        const views = cleanText(v?.short_view_count?.text || v?.view_count?.text, '');
+        const published = cleanText(v?.published?.text, '');
+        const thumb =
+          cleanText(v?.best_thumbnail?.url) ||
+          extractBestThumb(v?.thumbnails, videoId);
+
+        mapped.push({
+          id: videoId,
+          title,
+          uploaderName: channel,
+          thumbnail: thumb,
+          duration: durationSec,
+          durationString: durationStr,
+          views,
+          published,
+          resultType: 'video',
+          isVideo: true,
+        });
+        if (mapped.length >= limit) break;
+      }
+    }
+  } catch (err) {
+    console.warn('Innertube video search warning:', err?.message || err);
+  }
+
+  // 2. Fallback / Supplement: ytmusic.searchVideos if Innertube returned few/no results
+  if (mapped.length < 6) {
+    try {
+      await initYtMusic();
+      const ytMusicVids = await ytmusic.searchVideos(query).catch(() => []);
+      for (const item of Array.isArray(ytMusicVids) ? ytMusicVids : []) {
+        const videoId = cleanText(item?.videoId);
+        if (!videoId || seen.has(videoId)) continue;
+        seen.add(videoId);
+
+        const durationSec = parseDurationToSeconds(item?.duration);
+        const artistName = Array.isArray(item?.artist)
+          ? item.artist.map((a) => cleanText(a?.name || a)).filter(Boolean).join(', ')
+          : cleanText(item?.artist?.name || item?.artist, 'YouTube');
+
+        mapped.push({
+          id: videoId,
+          title: cleanText(item?.name || item?.title, 'Unknown Video'),
+          uploaderName: artistName || 'YouTube',
+          thumbnail: extractBestThumb(item?.thumbnails, videoId),
+          duration: durationSec,
+          durationString: formatDurationString(durationSec),
+          views: '',
+          published: '',
+          resultType: 'video',
+          isVideo: true,
+        });
+        if (mapped.length >= limit) break;
+      }
+    } catch (err) {
+      console.warn('YTMusic searchVideos fallback warning:', err?.message || err);
+    }
+  }
+
+  return mapped;
+}
+
+/**
+ * Fetches exact YouTube Music Up Next Radio (`RDAMVM<videoId>`) queue items
+ * preserving YT Music's authentic sequence, artists, durations, and thumbnails.
+ */
+async function fetchExactYtMusicUpNext(videoId, excludeSet = new Set()) {
+  let items = [];
+  let radioPlaylistId = `RDAMVM${videoId}`;
+
+  // 1. Primary: youtubei.js `music.getUpNext(videoId, true)` (real YT Music AutoMix / RDAMVM queue)
+  try {
+    const yt = await getInnertube();
+    if (yt && yt.music && typeof yt.music.getUpNext === 'function') {
+      const upNext = await yt.music.getUpNext(videoId, true);
+      if (upNext?.playlist_id) {
+        radioPlaylistId = upNext.playlist_id;
+      }
+      const contents = Array.isArray(upNext?.contents) ? upNext.contents : [];
+      const seen = new Set([videoId, ...excludeSet]);
+
+      for (const entry of contents) {
+        const id = cleanText(entry?.video_id || entry?.id);
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+
+        const title = cleanText(entry?.title?.text || entry?.title, '');
+        if (!title) continue;
+
+        let artists = '';
+        if (Array.isArray(entry?.artists) && entry.artists.length > 0) {
+          artists = entry.artists.map((a) => cleanText(a?.name || a)).filter(Boolean).join(', ');
+        } else if (entry?.author?.name) {
+          artists = cleanText(entry.author.name);
+        }
+        if (!artists) artists = 'Unknown Artist';
+
+        const album = cleanText(entry?.album?.name || entry?.album?.text || '');
+        const durationSec = typeof entry?.duration?.seconds === 'number'
+          ? entry.duration.seconds
+          : parseDurationToSeconds(entry?.duration?.text);
+        const durationStr = cleanText(entry?.duration?.text) || formatDurationString(durationSec);
+        const thumb = extractBestThumb(entry?.thumbnail || entry?.thumbnails, id);
+
+        items.push({
+          id,
+          title,
+          uploaderName: artists,
+          album: album || 'Single',
+          thumbnail: thumb,
+          duration: durationSec,
+          durationString: durationStr,
+          resultType: 'song',
+          isVerified: true,
+          isOfficialArtist: true,
+          isTopic: true,
+          tags: ['ytmusic-upnext', 'radio'],
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('Innertube music.getUpNext warning:', err?.message || err);
+  }
+
+  // 2. Secondary: ytmusic-api `getUpNexts(videoId)` if Innertube returned empty
+  if (items.length === 0) {
+    try {
+      await initYtMusic();
+      const upNexts = await ytmusic.getUpNexts(videoId);
+      const seen = new Set([videoId, ...excludeSet]);
+
+      for (const item of Array.isArray(upNexts) ? upNexts : []) {
+        const id = cleanText(item?.videoId);
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+
+        const sec = parseDurationToSeconds(item?.duration);
+        const uploader = typeof item.artists === 'string'
+          ? cleanText(item.artists, 'Unknown Artist')
+          : Array.isArray(item.artists)
+          ? item.artists.map((a) => cleanText(typeof a === 'string' ? a : a?.name)).filter(Boolean).join(', ') || 'Unknown Artist'
+          : cleanText(item.artist?.name || item.artist, 'Unknown Artist');
+        const thumb =
+          cleanText(item.thumbnail) ||
+          extractBestThumb(item.thumbnails, id);
+
+        items.push({
+          id,
+          title: cleanText(item.title || item.name, 'Unknown Title'),
+          uploaderName: uploader,
+          album: 'Single',
+          thumbnail: thumb,
+          duration: sec,
+          durationString: cleanText(item.duration) || formatDurationString(sec),
+          resultType: 'song',
+          isVerified: true,
+          isOfficialArtist: true,
+          isTopic: true,
+          tags: ['ytmusic-upnext', 'radio'],
+        });
+      }
+    } catch (e) {
+      console.warn('YTMusic getUpNexts fallback warning:', e?.message || e);
+    }
+  }
+
+  return { items, radioPlaylistId };
 }
 
 async function searchHandler(req, res) {
@@ -39,19 +287,11 @@ async function searchHandler(req, res) {
     return res.status(200).end();
   }
 
-  const rawQuery =
-    req.query?.q ||
-    (req.url
-      ? new URL(req.url, 'http://localhost').searchParams.get('q')
-      : '') ||
-    '';
+  const parsedUrl = req.url ? new URL(req.url, 'http://localhost') : null;
+  const rawQuery = req.query?.q || parsedUrl?.searchParams.get('q') || '';
   const query = typeof rawQuery === 'string' ? rawQuery.trim() : '';
-  const type =
-    req.query?.type ||
-    (req.url
-      ? new URL(req.url, 'http://localhost').searchParams.get('type')
-      : '') ||
-    'songs';
+  const type = req.query?.type || parsedUrl?.searchParams.get('type') || 'songs';
+  const rawExclude = req.query?.exclude || parsedUrl?.searchParams.get('exclude') || '';
 
   if (!query) {
     return res.status(200).json({ items: [] });
@@ -89,7 +329,6 @@ async function searchHandler(req, res) {
           };
         }
       } catch (err) {
-        // Fallback to getVideo if getSong failed
         try {
           const vItem = await ytmusic.getVideo(query);
           if (vItem && (vItem.videoId || vItem.name)) {
@@ -105,20 +344,18 @@ async function searchHandler(req, res) {
               thumbnail: thumb,
               duration: durationSec,
               durationString: formatDurationString(durationSec),
-              resultType: 'song',
+              resultType: 'video',
+              isVideo: true,
               isVerified: true,
               isOfficialArtist: true,
               isTopic: true,
               tags: ['official release'],
             };
           }
-        } catch (vErr) {
-          // Both getSong and getVideo failed
-        }
+        } catch (vErr) {}
       }
 
       if (!songObj) {
-        // Fallback to search songs for the ID
         const searchResults = await ytmusic.searchSongs(query).catch(() => []);
         if (searchResults && searchResults.length > 0) {
           const match = searchResults.find((s) => s.videoId === query) || searchResults[0];
@@ -143,7 +380,6 @@ async function searchHandler(req, res) {
         }
       }
 
-      // Safe fallback if still null but valid query ID
       if (!songObj && /^[a-zA-Z0-9_-]{6,32}$/.test(query)) {
         songObj = {
           id: query,
@@ -170,58 +406,24 @@ async function searchHandler(req, res) {
         .map((s) => (typeof s === 'string' ? s.trim() : (s?.query || '')))
         .filter(Boolean);
       return res.status(200).json({ items: cleanSuggestions });
+    } else if (type === 'videos') {
+      const videos = await searchYouTubeVideos(query, 24);
+      return res.status(200).json({ items: videos });
     } else if (type === 'recommendations' || type === 'upnext' || type === 'related') {
-      let upNexts = [];
+      const excludeSet = new Set(
+        typeof rawExclude === 'string'
+          ? rawExclude.split(',').map((s) => s.trim()).filter(Boolean)
+          : []
+      );
+      let radioPlaylistId = '';
+
       if (/^[a-zA-Z0-9_-]{11}$/.test(query)) {
-        try {
-          upNexts = await ytmusic.getUpNexts(query);
-        } catch (e) {
-          console.warn('Failed getUpNexts for', query, e?.message);
-        }
+        const upNextResult = await fetchExactYtMusicUpNext(query, excludeSet);
+        items = upNextResult.items;
+        radioPlaylistId = upNextResult.radioPlaylistId;
       }
 
-      if (Array.isArray(upNexts) && upNexts.length > 0) {
-        items = upNexts
-          .map((item) => {
-            let sec = 0;
-            if (typeof item.duration === 'string') {
-              const parts = item.duration.split(':').map(Number);
-              if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
-                sec = parts[0] * 60 + parts[1];
-              } else if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
-                sec = parts[0] * 3600 + parts[1] * 60 + parts[2];
-              }
-            } else if (typeof item.duration === 'number') {
-              sec = item.duration;
-            }
-            const uploader = typeof item.artists === 'string'
-              ? item.artists
-              : Array.isArray(item.artists)
-              ? item.artists.map((a) => (typeof a === 'string' ? a : a?.name || '')).filter(Boolean).join(', ')
-              : (item.artist?.name || item.artist || 'Unknown Artist');
-            const thumb =
-              item.thumbnail ||
-              item.thumbnails?.[item.thumbnails.length - 1]?.url ||
-              (item.videoId ? `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg` : '');
-
-            return {
-              id: item.videoId,
-              title: item.title || item.name || 'Unknown Title',
-              uploaderName: uploader,
-              thumbnail: thumb,
-              duration: sec,
-              durationString: item.duration || formatDurationString(sec),
-              resultType: 'song',
-              isVerified: true,
-              isOfficialArtist: true,
-              isTopic: true,
-              tags: ['recommended', 'musical-similarity'],
-            };
-          })
-          .filter((i) => i.id && i.id !== query);
-      }
-
-      // Fallback: search by artist style/radio if getUpNexts didn't return items
+      // Fallback only if YouTube Music Up Next returned 0 items (e.g. non-music or deleted video)
       if (items.length === 0) {
         let fallbackQuery = query;
         if (/^[a-zA-Z0-9_-]{11}$/.test(query)) {
@@ -255,10 +457,10 @@ async function searchHandler(req, res) {
               tags: ['recommended'],
             };
           })
-          .filter((i) => i.id && i.id !== query);
+          .filter((i) => i.id && i.id !== query && !excludeSet.has(i.id));
       }
 
-      return res.status(200).json({ items });
+      return res.status(200).json({ items, radioPlaylistId });
     } else if (type === 'playlist_videos' || type === 'playlist_details') {
       let playlistMeta = {
         id: query,
@@ -271,7 +473,6 @@ async function searchHandler(req, res) {
       let rawSongs = [];
 
       if (query.startsWith('MPREb_')) {
-        // It is an Album browse ID
         try {
           const album = await ytmusic.getAlbum(query);
           if (album) {
@@ -296,7 +497,6 @@ async function searchHandler(req, res) {
           console.warn('Failed to load album via getAlbum:', albErr?.message);
         }
       } else {
-        // It is a Playlist
         try {
           const [vids, pInfo] = await Promise.all([
             ytmusic.getPlaylistVideos(query).catch(() => []),
@@ -392,8 +592,9 @@ async function searchHandler(req, res) {
         }))
         .filter((i) => i.id);
     } else if (type === 'all') {
-      const [songResults, artistResults, playlistResults, albumResults] = await Promise.all([
+      const [songResults, videoResults, artistResults, playlistResults, albumResults] = await Promise.all([
         ytmusic.searchSongs(query).catch(() => []),
+        searchYouTubeVideos(query, 20).catch(() => []),
         ytmusic.searchArtists(query).catch(() => []),
         ytmusic.searchPlaylists(query).catch(() => []),
         ytmusic.searchAlbums(query).catch(() => []),
@@ -419,6 +620,8 @@ async function searchHandler(req, res) {
           };
         })
         .filter((i) => i.id);
+
+      const videos = Array.isArray(videoResults) ? videoResults : [];
 
       const artists = (Array.isArray(artistResults) ? artistResults : [])
         .map((item) => ({
@@ -457,7 +660,7 @@ async function searchHandler(req, res) {
         }))
         .filter((i) => i.id);
 
-      return res.status(200).json({ songs, artists, playlists, albums });
+      return res.status(200).json({ songs, videos, artists, playlists, albums });
     } else {
       const results = await ytmusic.searchSongs(query).catch(() => []);
       items = (Array.isArray(results) ? results : [])

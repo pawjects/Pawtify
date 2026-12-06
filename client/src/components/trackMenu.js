@@ -6,12 +6,13 @@ import {
   addToQueue,
   playNext,
   removeFromPlaylist,
+  startRadioForSong,
 } from './player.js';
 import { openModal } from '../core/navigationHistory.js';
 import { openArtistProfile } from './artistProfile.js';
 import { renderCurrentRoute } from './master.js';
 import { renderPlayerBar, renderSidebarPlaylists } from './playerBar.js';
-import { renderQueuePanel } from './queuePanel.js';
+import { renderQueuePanel, removeFromQueue } from './queuePanel.js';
 
 let activeMenuSongId = null;
 let activeTriggerBtn = null;
@@ -50,12 +51,18 @@ function ensureMenuElement() {
         renderCurrentRoute();
       } else if (action === 'track-menu-play-next' && song) {
         playNext(song);
-        renderQueuePanel();
-        showToast(`"${song.title}" will play next`);
       } else if (action === 'track-menu-add-queue' && song) {
         addToQueue(song);
-        renderQueuePanel();
-        showToast(`Added "${song.title}" to queue`);
+      } else if (action === 'track-menu-start-radio' && song) {
+        closeTrackMenu();
+        await startRadioForSong(song);
+        return;
+      } else if (action === 'track-menu-remove-from-queue') {
+        const targetId = item.dataset.queueId || songId;
+        if (targetId) {
+          removeFromQueue(targetId);
+          showToast('Removed from queue');
+        }
       } else if (action === 'track-menu-add-playlist' && song) {
         closeTrackMenu();
         openModal({ type: 'playlistPicker', songId: song.id });
@@ -158,6 +165,9 @@ export function openTrackMenu(songId, playlistId, triggerBtn) {
   if (!song && state.searchResults?.songs?.length) {
     song = state.searchResults.songs.find((s) => s.id === songId);
   }
+  if (!song && state.searchResults?.videos?.length) {
+    song = state.searchResults.videos.find((s) => s.id === songId);
+  }
   if (!song && state.recommendedSongs?.length) {
     song = state.recommendedSongs.find((s) => s.id === songId);
   }
@@ -165,17 +175,20 @@ export function openTrackMenu(songId, playlistId, triggerBtn) {
     song = state.trendingSongs.find((s) => s.id === songId);
   }
   if (!song && triggerBtn) {
-    const row = triggerBtn.closest('.song-row, .queue-item');
+    const row = triggerBtn.closest('.song-row, .video-row, .queue-item');
     if (row) {
-      const titleEl = row.querySelector('.song-title, .queue-item-title');
-      const artistEl = row.querySelector('.song-artist, .queue-item-artist');
+      const titleEl = row.querySelector('.song-title, .video-title, .queue-item-title');
+      const artistEl = row.querySelector('.song-artist, .video-channel, .queue-item-artist');
       const imgEl = row.querySelector('img');
       song = {
         id: songId,
         title: titleEl?.textContent?.trim() || 'Track',
         artist: artistEl?.textContent?.trim() || 'Unknown Artist',
         coverUrl: imgEl?.src || '/assets/pawtify.png',
-        duration: row.querySelector('.song-duration')?.textContent?.trim() || '0:00',
+        duration:
+          row.querySelector('.song-duration, .video-duration-badge')?.textContent?.trim() ||
+          '0:00',
+        isVideo: row.classList.contains('video-row'),
       };
       rememberSongs([song]);
     }
@@ -196,10 +209,14 @@ export function openTrackMenu(songId, playlistId, triggerBtn) {
   const isFav = state.favorites.some((item) => item.id === song.id);
   const isCustomUserPlaylist =
     playlistId && (state.playlists || []).some((p) => p.id === playlistId);
+  const queueRow = triggerBtn?.closest('.queue-item');
+  const queueId = triggerBtn?.dataset?.queueId || queueRow?.dataset?.queueId || '';
+  const isRemovableQueueItem =
+    Boolean(queueRow) && !queueRow.classList.contains('queue-item-current');
 
   menu.innerHTML = `
     <div class="track-menu-header">
-      <img src="${escapeHTML(getOptimizedArtwork(song.coverUrl, 100))}" class="track-menu-thumb" alt="" draggable="false" onerror="this.onerror=null;this.src='/assets/pawtify.png'" />
+      <img src="${escapeHTML(song.isVideo ? song.coverUrl : getOptimizedArtwork(song.coverUrl, 100))}" class="track-menu-thumb" alt="" draggable="false" onerror="this.onerror=null;this.src='/assets/pawtify.png'" />
       <div class="track-menu-meta">
         <div class="track-menu-title">${escapeHTML(song.title)}</div>
         <div class="track-menu-artist">${escapeHTML(song.artist)}</div>
@@ -210,6 +227,10 @@ export function openTrackMenu(songId, playlistId, triggerBtn) {
       <button class="track-menu-item" data-action="track-menu-fav" data-song-id="${escapeHTML(song.id)}" type="button" role="menuitem">
         <span class="material-symbols-rounded ${isFav ? 'filled' : ''}" style="${isFav ? 'color:var(--md-sys-color-primary);' : ''}">favorite</span>
         <span>${isFav ? 'Remove from Liked' : 'Save to Liked Songs'}</span>
+      </button>
+      <button class="track-menu-item" data-action="track-menu-start-radio" data-song-id="${escapeHTML(song.id)}" type="button" role="menuitem">
+        <span class="material-symbols-rounded">radio</span>
+        <span>Start Radio</span>
       </button>
       <button class="track-menu-item" data-action="track-menu-play-next" data-song-id="${escapeHTML(song.id)}" type="button" role="menuitem">
         <span class="material-symbols-rounded">skip_next</span>
@@ -231,6 +252,17 @@ export function openTrackMenu(songId, playlistId, triggerBtn) {
         <span class="material-symbols-rounded">share</span>
         <span>Share Track</span>
       </button>
+      ${
+        isRemovableQueueItem
+          ? `
+        <div class="track-menu-divider"></div>
+        <button class="track-menu-item track-menu-item-danger" data-action="track-menu-remove-from-queue" data-song-id="${escapeHTML(song.id)}" data-queue-id="${escapeHTML(queueId)}" type="button" role="menuitem">
+          <span class="material-symbols-rounded">remove_from_queue</span>
+          <span>Remove from Queue</span>
+        </button>
+      `
+          : ''
+      }
       ${
         isCustomUserPlaylist
           ? `

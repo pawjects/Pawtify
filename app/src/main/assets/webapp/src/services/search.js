@@ -13,7 +13,7 @@ export async function runSearch(query) {
   const q = (query || '').trim();
   if (!q) {
     state.searchLoading = false;
-    state.searchResults = { songs: [], artists: [], playlists: [], albums: [] };
+    state.searchResults = { songs: [], videos: [], artists: [], playlists: [], albums: [] };
     if (state.route.name === 'search') updateSearchPageUI();
     return;
   }
@@ -25,7 +25,7 @@ export async function runSearch(query) {
   if (cached && now - cached.timestamp < CACHE_TTL_MS) {
     state.searchResults = cached.data;
     state.searchLoading = false;
-    rememberSongs(cached.data.songs || []);
+    rememberSongs([...(cached.data.songs || []), ...(cached.data.videos || [])]);
     if (state.route.name === 'search') updateSearchPageUI();
     return;
   }
@@ -51,12 +51,13 @@ export async function runSearch(query) {
 
     state.searchResults = {
       songs: results.songs || [],
+      videos: results.videos || [],
       artists: results.artists || [],
       playlists: results.playlists || [],
       albums: results.albums || [],
     };
     state.searchLoading = false;
-    rememberSongs(results.songs || []);
+    rememberSongs([...(results.songs || []), ...(results.videos || [])]);
 
     // Cache the successful result
     if (searchCache.size >= CACHE_MAX_SIZE) {

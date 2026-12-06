@@ -101,9 +101,16 @@ export async function playSongById(songId, source, playlistId) {
     song = state.searchResults.songs.find((s) => s.id === songId);
     if (song) rememberSongs([song]);
   }
+  if (!song && state.searchResults?.videos) {
+    song = state.searchResults.videos.find((s) => s.id === songId);
+    if (song) rememberSongs([song]);
+  }
   if (!song) return;
 
-  if (source === 'search' && state.searchQuery.trim()) {
+  if (
+    (source === 'search' || source === 'search-videos') &&
+    state.searchQuery.trim()
+  ) {
     saveRecentItem('track', {
       id: song.id,
       title: song.title,
@@ -116,28 +123,47 @@ export async function playSongById(songId, source, playlistId) {
     await togglePlay();
     return;
   }
+
+  const isCollectionSource =
+    source === 'playlist' ||
+    source === 'favorites' ||
+    source === 'recent' ||
+    source === 'artist';
+  const isQueueSource = source === 'queue';
+
   const queue = resolveQueueBySource(source, playlistId, song);
-  await play(song, queue, true);
+  await play(song, queue, true, {
+    fromQueue: isQueueSource,
+    startRadio: !isCollectionSource && !isQueueSource,
+    appendAutoplay: isCollectionSource,
+  });
+}
+
+function tagQueueItems(items, queueSource) {
+  return (Array.isArray(items) ? items : [])
+    .filter((s) => s && s.id)
+    .map((s) => ({
+      ...s,
+      _queueSource: queueSource,
+    }));
 }
 
 export function resolveQueueBySource(source, playlistId, fallbackSong) {
-  if (source && source.startsWith('feed-')) {
-    const cat = state.feedCategories?.find((c) => c.id === source);
-    if (cat && cat.songs) return cat.songs;
+  if (source === 'queue') {
+    return state.queue;
   }
-  if (source === 'search') return state.searchResults.songs?.length ? state.searchResults.songs : [fallbackSong];
-  if (source === 'favorites') return state.favorites;
-  if (source === 'recommended') return state.recommendedSongs;
-  if (source === 'trending') return state.trendingSongs;
-  if (source === 'bands') return state.indieBandsSongs;
-  if (source === 'acoustic') return state.acousticSongs;
-  if (source === 'melodic') return state.melodicIndieSongs;
-  if (source === 'lofi' || source === 'english') return state.lofiSongs;
-  if (source === 'classical') return state.classicalSongs;
-  if (source === 'anuv' || source === 'prateek' || source === 'indie')
-    return state.trendingSongs;
-  if (source === 'queue') return state.queue;
+
+  // Collection playback (Playlists, Albums, Liked Songs, Listening History, Artist Top Tracks):
+  // Load collection tracks tagged as 'playlist', and let YT Music Autoplay append after them.
+  if (source === 'favorites') {
+    state.queueContext = 'Liked Songs';
+    return state.favorites?.length
+      ? tagQueueItems(state.favorites, 'playlist')
+      : tagQueueItems([fallbackSong], 'user');
+  }
+
   if (source === 'recent') {
+    state.queueContext = 'Recently Added';
     let allAddedSongs = [...state.favorites];
     state.playlists.forEach((p) => {
       if (p.songs) allAddedSongs = allAddedSongs.concat(p.songs);
@@ -152,27 +178,74 @@ export function resolveQueueBySource(source, playlistId, fallbackSong) {
         uniqueAddedSongs.push(s);
       }
     });
-    return uniqueAddedSongs.slice(0, 50);
+    return uniqueAddedSongs.length
+      ? tagQueueItems(uniqueAddedSongs.slice(0, 50), 'playlist')
+      : tagQueueItems([fallbackSong], 'user');
   }
-  if (source === 'artist')
+
+  if (source === 'artist') {
+    state.queueContext = state.artistProfile?.name
+      ? `${state.artistProfile.name} • Top Songs`
+      : 'Artist Radio';
     return state.artistProfile?.songs?.length
-      ? state.artistProfile.songs
-      : [fallbackSong];
+      ? tagQueueItems(state.artistProfile.songs, 'playlist')
+      : tagQueueItems([fallbackSong], 'user');
+  }
+
   if (source === 'playlist' && playlistId) {
-    if (playlistId === 'liked' || playlistId === 'favorites') return state.favorites?.length ? state.favorites : [fallbackSong];
+    if (playlistId === 'liked' || playlistId === 'favorites') {
+      state.queueContext = 'Liked Songs';
+      return state.favorites?.length
+        ? tagQueueItems(state.favorites, 'playlist')
+        : tagQueueItems([fallbackSong], 'user');
+    }
     if (playlistId === 'history') {
-      const historySongs = (state.recentlyPlayed || []).map((id) => getSongById(id)).filter(Boolean);
-      return historySongs.length ? historySongs : [fallbackSong];
+      state.queueContext = 'Listening History';
+      const historySongs = (state.recentlyPlayed || [])
+        .map((id) => getSongById(id))
+        .filter(Boolean);
+      return historySongs.length
+        ? tagQueueItems(historySongs, 'playlist')
+        : tagQueueItems([fallbackSong], 'user');
     }
     const local = state.playlists.find((playlist) => playlist.id === playlistId);
-    if (local?.songs?.length) return local.songs;
-    const saved = (state.savedPlaylists || []).find((p) => String(p.id) === String(playlistId));
-    if (saved?.songs?.length) return saved.songs;
+    if (local?.songs?.length) {
+      state.queueContext = local.name || 'Playlist';
+      return tagQueueItems(local.songs, 'playlist');
+    }
+    const saved = (state.savedPlaylists || []).find(
+      (p) => String(p.id) === String(playlistId)
+    );
+    if (saved?.songs?.length) {
+      state.queueContext = saved.name || 'Playlist';
+      return tagQueueItems(saved.songs, 'playlist');
+    }
     const remote = state.ytPlaylists?.[playlistId];
-    if (remote?.songs?.length) return remote.songs;
-    return [fallbackSong];
+    if (remote?.songs?.length) {
+      state.queueContext = remote.name || (remote.isAlbum ? 'Album' : 'Playlist');
+      return tagQueueItems(remote.songs, 'playlist');
+    }
+    state.queueContext = fallbackSong?.isVideo ? 'Video Radio' : 'Song Radio';
+    return tagQueueItems([fallbackSong], 'user');
   }
-  return state.queue.length ? state.queue : [fallbackSong];
+
+  // Exact YouTube Music single-track playback (Search Songs, Search Videos, Home shelves, Recommendations):
+  // Seed queue with the clicked track and immediately populate YouTube Music's Up Next radio below it.
+  if (fallbackSong) {
+    if (source === 'search-videos' || fallbackSong.isVideo) {
+      state.queueContext = 'Video Radio';
+    } else if (source === 'search') {
+      state.queueContext = 'Song Radio';
+    } else if (source && source.startsWith('feed-')) {
+      const cat = state.feedCategories?.find((c) => c.id === source);
+      state.queueContext = cat?.title ? `${cat.title} Radio` : 'Song Radio';
+    } else {
+      state.queueContext = 'Song Radio';
+    }
+    return tagQueueItems([fallbackSong], 'user');
+  }
+
+  return state.queue.length ? state.queue : [];
 }
 
 export function restoreCurrentSongIndex() {

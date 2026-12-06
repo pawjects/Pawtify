@@ -534,7 +534,11 @@ export function syncLyricsWithPlayback() {
 
 export function isValidMusicContent(item) {
   if (!item || !item.id) return false;
-  if (item.resultType !== 'song' && item.resultType !== 'playlist')
+  if (
+    item.resultType !== 'song' &&
+    item.resultType !== 'video' &&
+    item.resultType !== 'playlist'
+  )
     return false;
   const title = (item.title || '').toLowerCase();
   if (
@@ -585,11 +589,16 @@ export function mapServerSong(x) {
   const durationSec = typeof x.duration === 'number' ? x.duration : (x.durationSec || 0);
   let durationStr = x.durationString || '';
   if (!durationStr && durationSec > 0) {
-    const m = Math.floor(durationSec / 60);
-    const s = durationSec % 60;
-    durationStr = m + ':' + s.toString().padStart(2, '0');
+    const h = Math.floor(durationSec / 3600);
+    const m = Math.floor((durationSec % 3600) / 60);
+    const s = Math.floor(durationSec % 60);
+    durationStr =
+      h > 0
+        ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+        : `${m}:${String(s).padStart(2, '0')}`;
   }
 
+  const isVideo = x.resultType === 'video' || Boolean(x.isVideo);
   const rawCover = x.thumbnail || x.coverUrl || `https://i.ytimg.com/vi/${x.id}/hqdefault.jpg`;
   const cleanCover = (typeof rawCover === 'string' && !rawCover.startsWith('[object') && rawCover !== 'undefined')
     ? rawCover
@@ -599,13 +608,17 @@ export function mapServerSong(x) {
     id: String(x.id),
     title: cleanTitle,
     artist: artistName,
-    album: (typeof x.album === 'string' && x.album.trim()) ? x.album.trim() : 'Single',
-    coverUrl: getOptimizedArtwork(cleanCover, 540),
+    album: (typeof x.album === 'string' && x.album.trim()) ? x.album.trim() : (isVideo ? 'YouTube Video' : 'Single'),
+    coverUrl: isVideo ? cleanCover : getOptimizedArtwork(cleanCover, 540),
     audioUrl: String(x.id),
     durationSec: durationSec,
     duration: durationStr || '0:00',
     releaseDate: x.releaseDate || '',
-    genre: 'Streaming',
+    genre: isVideo ? 'Video' : 'Streaming',
+    isVideo,
+    resultType: isVideo ? 'video' : (x.resultType || 'song'),
+    views: typeof x.views === 'string' ? x.views.trim() : '',
+    published: typeof x.published === 'string' ? x.published.trim() : '',
   };
 }
 

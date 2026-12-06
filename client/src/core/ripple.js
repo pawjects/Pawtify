@@ -27,6 +27,8 @@ export function setupMaterialRipple() {
     '.lib-filter-chip',
     '.home-filter-chip',
     '.search-tab-pill',
+    '.m3e-segment-btn',
+    '.video-row',
     '.md3-chip',
     '.player-more-card',
     '.player-more-grid-btn',
@@ -48,6 +50,9 @@ export function setupMaterialRipple() {
   ].join(', ');
 
   function triggerRipple(e) {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
     const target = e.target.closest(RIPPLE_SELECTOR);
     if (!target) return;
 

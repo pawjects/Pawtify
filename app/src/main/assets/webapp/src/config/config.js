@@ -24,13 +24,18 @@ import {
   loadTrendingSongs,
   loadRecommendations,
 } from '../services/dataLoader.js';
-import { updateDynamicNowPlayingTheme } from '../utils/themeEngine.js';
+import {
+  applyMaterialTheme,
+  normalizeThemeMode,
+  updateDynamicNowPlayingTheme,
+} from '../utils/themeEngine.js';
 
 export const LOGO_URL =
   '/assets/pawtify.png';
 
 export const STORAGE = {
   THEME: 'pawtify-theme',
+  DYNAMIC_COLOR: 'pawtify-dynamic-color',
   REPEAT: 'pawtify-repeat',
   SHUFFLE: 'pawtify-shuffle',
   AUTOPLAY: 'pawtify-autoplay',
@@ -50,18 +55,17 @@ export const STORAGE = {
   AUDIO_QUALITY: 'pawtify-audio-quality',
 };
 
-export function applyTheme() {
-  document.documentElement.setAttribute('data-theme', 'amoled');
-  if (typeof document !== 'undefined') {
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute('content', '#000000');
-    }
-    const metaScheme = document.querySelector('meta[name="color-scheme"]');
-    if (metaScheme) {
-      metaScheme.setAttribute('content', 'dark');
-    }
+export function applyTheme(mode) {
+  const target = normalizeThemeMode(mode || state?.theme || loadJSON(STORAGE.THEME, 'amoled'));
+  const dynamicEnabled =
+    typeof state?.dynamicColor === 'boolean'
+      ? state.dynamicColor
+      : loadJSON(STORAGE.DYNAMIC_COLOR, true) !== false;
+  if (state) {
+    state.theme = target;
+    state.dynamicColor = dynamicEnabled;
   }
+  applyMaterialTheme(target, dynamicEnabled);
 }
 
 export const songCatalog = new Map();
@@ -215,7 +219,8 @@ Object.assign(state, {
   feedCategories: [],
   userName: loadJSON(STORAGE.USER_NAME, '') || '',
   route: { name: 'home', playlistId: null },
-  theme: 'amoled',
+  theme: normalizeThemeMode(loadJSON(STORAGE.THEME, 'amoled')),
+  dynamicColor: loadJSON(STORAGE.DYNAMIC_COLOR, true) !== false,
   repeatMode: loadJSON(STORAGE.REPEAT, 'none'),
   shuffleMode: loadJSON(STORAGE.SHUFFLE, false),
   autoplay: loadJSON(STORAGE.AUTOPLAY, true),
@@ -226,13 +231,16 @@ Object.assign(state, {
   searchTab: 'all',
   libraryTab: 'playlists',
   searchLoading: false,
-  searchResults: { songs: [], artists: [], playlists: [], albums: [] },
+  searchResults: { songs: [], videos: [], artists: [], playlists: [], albums: [] },
   ytPlaylists: {},
   recentSearches: normalizeRecentSearches(
     loadJSON(STORAGE.RECENT_SEARCHES, [])
   ),
   currentSong: loadJSON(STORAGE.CURRENT_SONG, null),
   queue: dedupeSongs(loadJSON(STORAGE.QUEUE, [])),
+  queueContext: '',
+  radioPlaylistId: '',
+  autoplayLoading: false,
   currentSongIndex: 0,
   isPlaying: false,
   isLoading: true,

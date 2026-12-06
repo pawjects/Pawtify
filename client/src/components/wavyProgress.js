@@ -102,6 +102,27 @@ function startWaveLoop() {
   animFrameId = requestAnimationFrame(loop);
 }
 
+function getWavyColors() {
+  if (typeof window === 'undefined' || !document.documentElement) {
+    return { primary: '#7adba2', track: 'rgba(255, 255, 255, 0.22)' };
+  }
+  const styles = window.getComputedStyle(document.documentElement);
+  const primary =
+    styles.getPropertyValue('--md-sys-color-primary').trim() || '#1db954';
+  const track =
+    styles.getPropertyValue('--md-sys-color-outline-variant').trim() ||
+    'rgba(128, 128, 128, 0.35)';
+  return { primary, track };
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pawtify:themechange', () => {
+    if (state.fullscreenPlayer && waveCanvas) {
+      drawFrame();
+    }
+  });
+}
+
 function drawFrame() {
   if (!waveCanvas || !waveCtx || !containerElement) {
     if (state.fullscreenPlayer) {
@@ -152,30 +173,30 @@ function drawFrame() {
   const targetAmp = (state.isPlaying && !isReduced) ? 4.5 : 0;
   currentAmp += (targetAmp - currentAmp) * 0.12;
 
+  const { primary, track } = getWavyColors();
+
   waveCtx.clearRect(0, 0, W, H);
 
-  // 1. Unplayed straight track (subtle translucent line)
+  // 1. Unplayed straight track (semantic outline-variant)
   if (scrubX < W) {
     waveCtx.beginPath();
-    waveCtx.moveTo(scrubX, cy);
+    waveCtx.moveTo(Math.min(W, scrubX + 6), cy);
     waveCtx.lineTo(W, cy);
-    waveCtx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    waveCtx.strokeStyle = track;
     waveCtx.lineWidth = 4;
     waveCtx.lineCap = 'round';
     waveCtx.stroke();
   }
 
-  // 2. Played portion: Wavy / Curved line with Spotify Green (#1DB954)
+  // 2. Played portion: Expressive Wavy Line using live --md-sys-color-primary
   if (scrubX > 0) {
     waveCtx.beginPath();
     waveCtx.moveTo(0, cy);
 
-    if (currentAmp > 0.1 && scrubX > 8) {
-      // Frequency tuned for natural gentle wave
-      const freq = (Math.PI * 2) / 36;
+    if (currentAmp > 0.1 && scrubX > 10) {
+      const freq = (Math.PI * 2) / 34;
       const step = 2;
       for (let x = 0; x <= scrubX; x += step) {
-        // Taper wave slightly near scrubber and start for organic aesthetic
         const taperStart = Math.min(1, x / 12);
         const taperEnd = Math.min(1, (scrubX - x) / 12);
         const taper = Math.min(taperStart, taperEnd);
@@ -187,23 +208,23 @@ function drawFrame() {
       waveCtx.lineTo(scrubX, cy);
     }
 
-    waveCtx.strokeStyle = '#1db954';
-    waveCtx.lineWidth = 4;
+    waveCtx.strokeStyle = primary;
+    waveCtx.lineWidth = 4.5;
     waveCtx.lineCap = 'round';
     waveCtx.lineJoin = 'round';
     waveCtx.stroke();
   }
 
-  // 3. Vertical Scrubber Bar (Solid Green Accent #1DB954)
-  const barW = 4;
+  // 3. Expressive Vertical Scrubber Pill
+  const barW = 5;
   const barH = 22;
-  const barRadius = 2;
+  const barRadius = 2.5;
   waveCtx.beginPath();
   if (typeof waveCtx.roundRect === 'function') {
     waveCtx.roundRect(scrubX - barW / 2, cy - barH / 2, barW, barH, barRadius);
   } else {
     waveCtx.rect(scrubX - barW / 2, cy - barH / 2, barW, barH);
   }
-  waveCtx.fillStyle = '#1db954';
+  waveCtx.fillStyle = primary;
   waveCtx.fill();
 }

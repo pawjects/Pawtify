@@ -22,18 +22,78 @@ export function ensureQueueIds() {
 
 export function shuffleQueue() {
   if (!state.queue || state.queue.length <= 1) return;
-  const currentSong = state.queue[state.currentSongIndex];
-  const others = state.queue.filter((_, idx) => idx !== state.currentSongIndex);
-  for (let i = others.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [others[i], others[j]] = [others[j], others[i]];
-  }
-  state.queue = currentSong ? [currentSong, ...others] : others;
+  const curIdx = Math.max(0, state.currentSongIndex || 0);
+  const currentSong = state.queue[curIdx];
+  const others = state.queue.filter((_, idx) => idx !== curIdx);
+
+  const manualOthers = others.filter((s) => s?._queueSource !== 'autoplay');
+  const autoplayOthers = others.filter((s) => s?._queueSource === 'autoplay');
+
+  const shuffleInPlace = (arr) => {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  };
+
+  shuffleInPlace(manualOthers);
+  shuffleInPlace(autoplayOthers);
+
+  state.queue = currentSong
+    ? [currentSong, ...manualOthers, ...autoplayOthers]
+    : [...manualOthers, ...autoplayOthers];
   state.currentSongIndex = 0;
   saveJSON(STORAGE.QUEUE, state.queue);
   showToast('Queue shuffled');
   renderQueuePanel();
   refreshPlaybackUI();
+}
+
+function renderQueueRow(s, idx, isCurrent) {
+  const durText = s?.duration || formatTime(s?.durationSec || 0);
+  const isVideo = Boolean(s?.isVideo || s?.resultType === 'video');
+  const thumbSrc = isVideo
+    ? s?.coverUrl || `/assets/pawtify.png`
+    : getOptimizedArtwork(s?.coverUrl || '', 120);
+  return `
+    <div class="queue-item ${isCurrent ? 'queue-item-current active' : ''} ${s?._queueSource === 'autoplay' ? 'queue-item-autoplay' : ''} queue-item-reorderable"
+         draggable="true"
+         data-queue-id="${escapeHTML(s?._queueId || '')}"
+         data-queue-index="${idx}"
+         data-queue-source="${escapeHTML(s?._queueSource || 'user')}"
+         data-action="play-queue-track"
+         type="button"
+         role="listitem">
+      <span class="material-symbols-rounded queue-drag-handle" aria-hidden="true" title="Drag to reorder">drag_handle</span>
+      <img class="queue-item-cover queue-item-thumb ${isVideo ? 'queue-item-thumb-video' : ''}" src="${escapeHTML(thumbSrc)}" alt="" draggable="false" onerror="this.onerror=null;this.src='/assets/pawtify.png'" />
+      <div class="queue-item-info">
+        <div class="queue-item-title">${escapeHTML(s?.title || 'Unknown Track')}</div>
+        <div class="queue-item-artist">
+          ${isVideo ? '<span class="queue-video-tag">Video</span>' : ''}
+          <span>${escapeHTML(s?.artist || 'Unknown Artist')}</span>
+        </div>
+      </div>
+      <div class="queue-item-meta-right">
+        ${
+          isCurrent
+            ? `
+          <div class="animated-equalizer" aria-label="Currently playing" title="Playing">
+            <span class="eq-bar eq-bar-1"></span>
+            <span class="eq-bar eq-bar-2"></span>
+            <span class="eq-bar eq-bar-3"></span>
+          </div>
+        `
+            : `
+          <span class="queue-item-duration">${escapeHTML(durText)}</span>
+        `
+        }
+        <button class="song-action-btn song-menu-trigger queue-menu-btn" data-action="open-track-menu" data-song-id="${escapeHTML(s?.id || '')}" data-queue-id="${escapeHTML(s?._queueId || '')}" data-in-queue="true" type="button" aria-label="More options" title="More options">
+          <span class="material-symbols-rounded">more_vert</span>
+        </button>
+      </div>
+    </div>
+  `;
 }
 
 export function renderQueuePanel() {
@@ -46,20 +106,98 @@ export function renderQueuePanel() {
   ensureQueueIds();
   queuePanel.classList.add('active');
   const queue = state.queue || [];
-  const currentIdx = typeof state.currentSongIndex === 'number' ? state.currentSongIndex : 0;
+  const currentIdx =
+    typeof state.currentSongIndex === 'number' ? state.currentSongIndex : 0;
+  const autoplayOn = state.autoplay !== false;
+
+  // Split queue into primary (history + now playing + user/playlist tracks) vs YouTube Music Autoplay tracks
+  let autoplayStartIdx = -1;
+  for (let i = currentIdx + 1; i < queue.length; i++) {
+    if (queue[i]?._queueSource === 'autoplay') {
+      autoplayStartIdx = i;
+      break;
+    }
+  }
+
+  const primaryItems =
+    autoplayStartIdx >= 0 ? queue.slice(0, autoplayStartIdx) : queue;
+  const autoplayItems =
+    autoplayStartIdx >= 0 ? queue.slice(autoplayStartIdx) : [];
+
+  const contextLabel = state.queueContext
+    ? `Playing from ${state.queueContext}`
+    : `${queue.length} track${queue.length === 1 ? '' : 's'}`;
+
+  const autoplayDividerHTML =
+    queue.length > 0
+      ? `
+      <div class="queue-autoplay-divider">
+        <div class="queue-autoplay-header">
+          <div class="queue-autoplay-text">
+            <span class="queue-autoplay-title">Autoplay</span>
+            <span class="queue-autoplay-sub">${
+              autoplayOn
+                ? 'Similar songs from YouTube Music'
+                : 'Add similar songs when your queue ends'
+            }</span>
+          </div>
+          <div class="queue-autoplay-controls">
+            ${
+              autoplayOn
+                ? `<button class="queue-refresh-btn" data-action="refresh-autoplay-queue" type="button" aria-label="Refresh Up Next radio" title="Refresh Up Next radio">
+                    <span class="material-symbols-rounded">refresh</span>
+                  </button>`
+                : ''
+            }
+            <button class="md3-switch ${autoplayOn ? 'active' : ''}" data-action="toggle-autoplay" type="button" role="switch" aria-checked="${autoplayOn}" aria-label="Toggle YouTube Music Autoplay">
+              <span class="md3-switch-thumb"></span>
+            </button>
+          </div>
+        </div>
+      </div>
+    `
+      : '';
+
+  const autoplayLoadingHTML =
+    state.autoplayLoading && autoplayItems.length === 0
+      ? `
+      <div class="queue-autoplay-skeleton">
+        ${Array.from({ length: 4 })
+          .map(
+            () => `
+          <div class="queue-skeleton-row">
+            <div class="queue-skeleton-thumb"></div>
+            <div class="queue-skeleton-lines">
+              <div class="queue-skeleton-line wide"></div>
+              <div class="queue-skeleton-line narrow"></div>
+            </div>
+          </div>
+        `
+          )
+          .join('')}
+      </div>
+    `
+      : '';
 
   queuePanel.innerHTML = `
      <div class="queue-sheet-handle"></div>
      <div class="queue-header queue-sheet-header">
        <div class="queue-sheet-title-wrap">
          <h2 class="queue-sheet-title">Up next</h2>
-         <span class="queue-sheet-sub">${queue.length} track${queue.length === 1 ? '' : 's'}</span>
+         <span class="queue-sheet-sub queue-context-sub">${escapeHTML(contextLabel)} • ${queue.length} track${queue.length === 1 ? '' : 's'}</span>
        </div>
        <div class="queue-header-actions">
-         <button class="queue-shuffle-pill-btn" data-action="shuffle-queue" type="button" aria-label="Shuffle list">
+         <button class="queue-shuffle-pill-btn" data-action="shuffle-queue" type="button" aria-label="Shuffle queue">
            <span class="material-symbols-rounded">shuffle</span>
-           <span>Shuffle List</span>
+           <span>Shuffle</span>
          </button>
+         ${
+           queue.length > 1
+             ? `<button class="queue-clear-btn" data-action="clear-queue" type="button" aria-label="Clear queue" title="Clear upcoming queue">
+                  <span class="material-symbols-rounded">clear_all</span>
+                </button>`
+             : ''
+         }
          <button class="queue-close-btn" data-action="close-queue" type="button" aria-label="Close queue">
            <span class="material-symbols-rounded">close</span>
          </button>
@@ -67,46 +205,18 @@ export function renderQueuePanel() {
      </div>
 
      <div class="queue-list" id="queue-list-container">
-       ${!queue.length ? '<div class="empty-state"><span class="material-symbols-rounded">queue_music</span><h2>Queue is empty</h2><p>Add songs to start listening.</p></div>' : ''}
+       ${!queue.length ? '<div class="empty-state"><span class="material-symbols-rounded">queue_music</span><h2>Queue is empty</h2><p>Play a song or video to start a YouTube Music radio queue.</p></div>' : ''}
 
        <div class="queue-vertical-list" id="queue-reorderable-list">
-         ${queue
-           .map((s, idx) => {
-             const isCurrent = idx === currentIdx;
-             const durText = formatTime(s?.durationSec || 0);
-             return `
-               <div class="queue-item ${isCurrent ? 'queue-item-current active' : ''} queue-item-reorderable"
-                    draggable="true"
-                    data-queue-id="${escapeHTML(s?._queueId || '')}"
-                    data-queue-index="${idx}"
-                    data-action="play-queue-track"
-                    type="button"
-                    role="listitem">
-                 <img class="queue-item-cover queue-item-thumb" src="${escapeHTML(getOptimizedArtwork(s?.coverUrl || '', 120))}" alt="" draggable="false" onerror="this.onerror=null;this.src='/assets/pawtify.png'" />
-                 <div class="queue-item-info">
-                   <div class="queue-item-title">${escapeHTML(s?.title || 'Unknown Track')}</div>
-                   <div class="queue-item-artist">${escapeHTML(s?.artist || 'Unknown Artist')}</div>
-                 </div>
-                 <div class="queue-item-meta-right">
-                   ${
-                     isCurrent
-                       ? `
-                     <div class="animated-equalizer" aria-label="Currently playing" title="Playing">
-                       <span class="eq-bar eq-bar-1"></span>
-                       <span class="eq-bar eq-bar-2"></span>
-                       <span class="eq-bar eq-bar-3"></span>
-                     </div>
-                   `
-                       : `
-                     <span class="queue-item-duration">${durText}</span>
-                   `
-                   }
-                   <button class="song-action-btn song-menu-trigger queue-menu-btn" data-action="open-track-menu" data-song-id="${escapeHTML(s?.id || '')}" type="button" aria-label="More options" title="More options">
-                     <span class="material-symbols-rounded">more_vert</span>
-                   </button>
-                 </div>
-               </div>
-             `;
+         ${primaryItems
+           .map((s, idx) => renderQueueRow(s, idx, idx === currentIdx))
+           .join('')}
+         ${autoplayDividerHTML}
+         ${autoplayLoadingHTML}
+         ${autoplayItems
+           .map((s, offset) => {
+             const idx = autoplayStartIdx + offset;
+             return renderQueueRow(s, idx, idx === currentIdx);
            })
            .join('')}
        </div>
@@ -125,7 +235,11 @@ function bindQueueDragAndDrop() {
   items.forEach((item) => {
     // Row click event: bound to the entire list item row (text + thumbnail container)
     item.addEventListener('click', (e) => {
-      if (e.target.closest('button, .song-action-btn, .song-menu-trigger, .queue-menu-btn')) {
+      if (
+        e.target.closest(
+          'button, .song-action-btn, .song-menu-trigger, .queue-menu-btn, .queue-drag-handle'
+        )
+      ) {
         return;
       }
       const qIdx = parseInt(item.dataset.queueIndex, 10);
@@ -169,7 +283,6 @@ function bindQueueDragAndDrop() {
 
       const rect = item.getBoundingClientRect();
       const midY = rect.top + rect.height / 2;
-      // If dropping on bottom half and moving downwards, adjust target
       if (e.clientY >= midY && toIdx > fromIdx) {
         // already after
       } else if (e.clientY < midY && toIdx > fromIdx) {
@@ -194,7 +307,7 @@ function bindQueueDragAndDrop() {
     if (handle) {
       handle.addEventListener(
         'touchstart',
-        (e) => {
+        () => {
           touchDragIndex = parseInt(item.dataset.queueIndex, 10);
           item.classList.add('is-touch-dragging');
         },
@@ -205,6 +318,7 @@ function bindQueueDragAndDrop() {
         'touchmove',
         (e) => {
           if (touchDragIndex === null) return;
+          e.preventDefault();
           const touch = e.touches[0];
           const elemBelow = document.elementFromPoint(
             touch.clientX,
@@ -232,7 +346,7 @@ function bindQueueDragAndDrop() {
             }
           }
         },
-        { passive: true }
+        { passive: false }
       );
 
       handle.addEventListener(
@@ -293,8 +407,23 @@ export function reorderQueue(fromIndex, toIndex) {
   const currentSong = state.currentSong;
   const currentSongQueueId = state.queue[state.currentSongIndex]?._queueId;
 
+  // Determine the current autoplay boundary before moving
+  let prevAutoplayStart = state.queue.length;
+  for (let i = Math.max(0, state.currentSongIndex) + 1; i < state.queue.length; i++) {
+    if (state.queue[i]?._queueSource === 'autoplay') {
+      prevAutoplayStart = i;
+      break;
+    }
+  }
+
   // Perform reorder
   const [movedSong] = state.queue.splice(fromIndex, 1);
+
+  // Exact YT Music behavior: dragging an Autoplay track above the Autoplay divider promotes it to user queue
+  if (movedSong?._queueSource === 'autoplay' && toIndex < prevAutoplayStart) {
+    movedSong._queueSource = 'user';
+  }
+
   state.queue.splice(toIndex, 0, movedSong);
 
   // Preserve the currently playing track and its position
@@ -332,12 +461,16 @@ export function removeFromQueue(identifier) {
 }
 
 export function clearQueue() {
-  if (!state.currentSong) state.queue = [];
-  else {
-    state.queue = [state.currentSong];
+  if (!state.currentSong) {
+    state.queue = [];
+    state.currentSongIndex = 0;
+  } else {
+    const cur = state.queue[state.currentSongIndex] || state.currentSong;
+    state.queue = [{ ...cur, _queueSource: 'user' }];
     state.currentSongIndex = 0;
   }
   saveJSON(STORAGE.QUEUE, state.queue);
+  showToast('Queue cleared');
   renderQueuePanel();
   renderPlayerBar();
 }

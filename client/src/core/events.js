@@ -20,6 +20,9 @@ import {
   toggleSavePlaylist,
   toggleSaveAlbum,
   playQueueTrack,
+  startRadioForSong,
+  populateAutoplayQueue,
+  syncAutoplayQueueOnToggle,
 } from '../components/player.js';
 import {
   playSongById,
@@ -60,6 +63,10 @@ import {
   openArtistProfile,
   renderArtistProfile,
 } from '../components/artistProfile.js';
+import {
+  normalizeThemeMode,
+  setDynamicColorEnabled,
+} from '../utils/themeEngine.js';
 import {
   renderQueuePanel,
   removeFromQueue,
@@ -223,7 +230,7 @@ export function bindGlobalEvents() {
         saveJSON(STORAGE.SEARCH_QUERY, '');
         state.searchSuggestions = [];
         state.searchLoading = false;
-        state.searchResults = { songs: [], artists: [], playlists: [], albums: [] };
+        state.searchResults = { songs: [], videos: [], artists: [], playlists: [], albums: [] };
         const input = document.getElementById('search-input');
         if (input) {
           input.value = '';
@@ -692,12 +699,19 @@ export function bindGlobalEvents() {
         closePlayerMoreSheet();
         const currentSong = state.currentSong;
         if (currentSong) {
-          const q = `${currentSong.artist || currentSong.title} Radio`;
-          state.searchQuery = q;
-          saveJSON(STORAGE.SEARCH_QUERY, q);
-          saveRecentSearch(q);
-          navigate('/search');
-          runSearch(q);
+          await startRadioForSong(currentSong);
+          openQueuePanel();
+        }
+        return;
+      }
+      if (action === 'refresh-autoplay-queue') {
+        event.preventDefault();
+        if (state.currentSong) {
+          showToast('Refreshing YouTube Music Up Next...');
+          await populateAutoplayQueue(state.currentSong, {
+            replaceExistingAutoplay: true,
+            forceRefresh: true,
+          });
         }
         return;
       }
@@ -1030,7 +1044,8 @@ export function bindGlobalEvents() {
         event.preventDefault();
         if (playlistId === 'liked' || playlistId === 'favorites') {
           if (state.favorites && state.favorites.length > 0) {
-            await play(state.favorites[0], state.favorites, true);
+            state.queueContext = 'Liked Songs';
+            await play(state.favorites[0], state.favorites, true, { appendAutoplay: true });
           } else {
             showToast('No liked songs yet.');
           }
@@ -1041,7 +1056,8 @@ export function bindGlobalEvents() {
             .map((id) => getSongById(id))
             .filter(Boolean);
           if (historySongs.length > 0) {
-            await play(historySongs[0], historySongs, true);
+            state.queueContext = 'Listening History';
+            await play(historySongs[0], historySongs, true, { appendAutoplay: true });
           } else {
             showToast('Listening history is empty.');
           }
@@ -1052,13 +1068,15 @@ export function bindGlobalEvents() {
           (entry) => entry.id === playlistId
         );
         if (localPlaylist?.songs?.length) {
-          await play(localPlaylist.songs[0], localPlaylist.songs, true);
+          state.queueContext = localPlaylist.name || 'Playlist';
+          await play(localPlaylist.songs[0], localPlaylist.songs, true, { appendAutoplay: true });
           return;
         }
 
         if (state.ytPlaylists?.[playlistId]?.songs?.length) {
           const remoteSongs = state.ytPlaylists[playlistId].songs;
-          await play(remoteSongs[0], remoteSongs, true);
+          state.queueContext = state.ytPlaylists[playlistId].name || 'Playlist';
+          await play(remoteSongs[0], remoteSongs, true, { appendAutoplay: true });
           return;
         }
 
@@ -1078,7 +1096,8 @@ export function bindGlobalEvents() {
               songs: data.songs,
               isLoading: false,
             };
-            await play(data.songs[0], data.songs, true);
+            state.queueContext = state.ytPlaylists[playlistId].name;
+            await play(data.songs[0], data.songs, true, { appendAutoplay: true });
           } else {
             showToast('Playlist has no playable songs.');
           }
@@ -1094,7 +1113,8 @@ export function bindGlobalEvents() {
         if (playlistId === 'liked' || playlistId === 'favorites') {
           if (state.favorites && state.favorites.length > 0) {
             const shuffled = [...state.favorites].sort(() => Math.random() - 0.5);
-            await play(shuffled[0], shuffled, true);
+            state.queueContext = 'Liked Songs';
+            await play(shuffled[0], shuffled, true, { appendAutoplay: true });
           } else {
             showToast('No liked songs to shuffle.');
           }
@@ -1106,7 +1126,8 @@ export function bindGlobalEvents() {
             .filter(Boolean);
           if (historySongs.length > 0) {
             const shuffled = [...historySongs].sort(() => Math.random() - 0.5);
-            await play(shuffled[0], shuffled, true);
+            state.queueContext = 'Listening History';
+            await play(shuffled[0], shuffled, true, { appendAutoplay: true });
           } else {
             showToast('Listening history is empty.');
           }
@@ -1114,27 +1135,31 @@ export function bindGlobalEvents() {
         }
         if (playlistId.startsWith('artist-')) {
           const artistName = playlistId.replace('artist-', '');
+          state.queueContext = `${artistName} • Radio`;
           if (state.artistProfile?.songs?.length) {
             const shuffled = [...state.artistProfile.songs].sort(
               () => Math.random() - 0.5
             );
-            await play(shuffled[0], shuffled, true);
+            await play(shuffled[0], shuffled, true, { appendAutoplay: true });
           } else {
             const songs = await searchSongs(artistName, 0, 20);
             if (songs.length) {
               const shuffled = [...songs].sort(() => Math.random() - 0.5);
-              await play(shuffled[0], shuffled, true);
+              await play(shuffled[0], shuffled, true, { appendAutoplay: true });
             }
           }
           return;
         }
 
         let songsToShuffle = [];
+        let shuffleContext = 'Playlist';
         const local = state.playlists.find((entry) => entry.id === playlistId);
         if (local?.songs?.length) {
           songsToShuffle = local.songs;
+          shuffleContext = local.name || 'Playlist';
         } else if (state.ytPlaylists?.[playlistId]?.songs?.length) {
           songsToShuffle = state.ytPlaylists[playlistId].songs;
+          shuffleContext = state.ytPlaylists[playlistId].name || 'Playlist';
         } else {
           showToast('Loading tracks...');
           try {
@@ -1152,6 +1177,7 @@ export function bindGlobalEvents() {
                 isLoading: false,
               };
               songsToShuffle = data.songs;
+              shuffleContext = state.ytPlaylists[playlistId].name;
             }
           } catch (err) {
             console.error('Failed to load playlist for shuffle:', err);
@@ -1160,7 +1186,8 @@ export function bindGlobalEvents() {
 
         if (songsToShuffle.length > 0) {
           const shuffled = [...songsToShuffle].sort(() => Math.random() - 0.5);
-          await play(shuffled[0], shuffled, true);
+          state.queueContext = shuffleContext;
+          await play(shuffled[0], shuffled, true, { appendAutoplay: true });
         } else {
           showToast('No songs to shuffle.');
         }
@@ -1202,12 +1229,55 @@ export function bindGlobalEvents() {
 
       if (action === 'set-theme') {
         event.preventDefault();
-        state.theme = 'amoled';
-        saveJSON(STORAGE.THEME, 'amoled');
-        applyTheme();
+        const nextMode = normalizeThemeMode(actionNode.dataset.theme || actionNode.dataset.value || 'amoled');
+        state.theme = nextMode;
+        saveJSON(STORAGE.THEME, nextMode);
+        applyTheme(nextMode);
+        refreshPlaybackUI();
         renderOverlay();
-        if (state.route.name === 'you' || state.route.name === 'settings') renderCurrentRoute();
-        showToast('AMOLED Black theme is permanently active.');
+        if (state.route.name === 'you' || state.route.name === 'settings' || state.route.name === 'home') {
+          renderCurrentRoute();
+        }
+        const labels = { light: 'Light', dark: 'Dark', amoled: 'AMOLED' };
+        showToast(`Theme set to ${labels[nextMode] || nextMode}`);
+        return;
+      }
+
+      if (action === 'cycle-theme') {
+        event.preventDefault();
+        const order = ['light', 'dark', 'amoled'];
+        const curIdx = order.indexOf(normalizeThemeMode(state.theme));
+        const nextMode = order[(curIdx + 1) % order.length];
+        state.theme = nextMode;
+        saveJSON(STORAGE.THEME, nextMode);
+        applyTheme(nextMode);
+        refreshPlaybackUI();
+        renderOverlay();
+        if (state.route.name === 'you' || state.route.name === 'settings' || state.route.name === 'home') {
+          renderCurrentRoute();
+        }
+        const labels = { light: 'Light', dark: 'Dark', amoled: 'AMOLED' };
+        showToast(`Switched to ${labels[nextMode]} theme`);
+        return;
+      }
+
+      if (action === 'toggle-dynamic-color') {
+        event.preventDefault();
+        state.dynamicColor = state.dynamicColor === false;
+        saveJSON(STORAGE.DYNAMIC_COLOR, state.dynamicColor);
+        actionNode.classList.toggle('active', state.dynamicColor);
+        actionNode.setAttribute('aria-checked', state.dynamicColor ? 'true' : 'false');
+        setDynamicColorEnabled(state.dynamicColor, state.currentSong, !!state.isPlaying);
+        refreshPlaybackUI();
+        renderOverlay();
+        if (state.route.name === 'you' || state.route.name === 'settings') {
+          renderCurrentRoute();
+        }
+        showToast(
+          state.dynamicColor
+            ? 'Dynamic artwork color enabled'
+            : 'Using Expressive Emerald default palette'
+        );
         return;
       }
 
@@ -1232,12 +1302,13 @@ export function bindGlobalEvents() {
         saveJSON(STORAGE.AUTOPLAY, state.autoplay);
         actionNode.classList.toggle('active', state.autoplay);
         actionNode.setAttribute('aria-checked', state.autoplay ? 'true' : 'false');
+        syncAutoplayQueueOnToggle();
         renderOverlay();
         if (state.route.name === 'you' || state.route.name === 'settings') renderCurrentRoute();
         showToast(
           state.autoplay
-            ? 'Continuous Autoplay enabled'
-            : 'Continuous Autoplay disabled'
+            ? 'YouTube Music Autoplay enabled'
+            : 'YouTube Music Autoplay disabled'
         );
         return;
       }
@@ -1469,7 +1540,7 @@ export function bindGlobalEvents() {
 
       if (!state.searchQuery.trim()) {
         state.searchLoading = false;
-        state.searchResults = { songs: [], artists: [], playlists: [], albums: [] };
+        state.searchResults = { songs: [], videos: [], artists: [], playlists: [], albums: [] };
         state.searchSuggestions = [];
         globals.searchRequestToken += 1;
         if (globals.searchTimer) {
@@ -1517,7 +1588,7 @@ export function bindGlobalEvents() {
         state.progress = nextTime;
         const maxVal = Number.parseFloat(target.max) || 1;
         const pct = maxVal > 0 ? (nextTime / maxVal) * 100 : 0;
-        target.style.background = `linear-gradient(90deg, var(--green) 0%, var(--green) ${pct}%, #3e3e3e ${pct}%)`;
+        target.style.background = `linear-gradient(90deg, var(--md-sys-color-primary) 0%, var(--md-sys-color-primary) ${pct}%, var(--md-sys-color-surface-container-highest) ${pct}%)`;
         const currentLabel = document.getElementById('time-current');
         if (currentLabel) currentLabel.textContent = formatTime(nextTime);
         const fsCurrentLabel = document.getElementById('fs-time-current');
@@ -1533,11 +1604,15 @@ export function bindGlobalEvents() {
       if (!Number.isNaN(nextVolume)) {
         setVolume(nextVolume);
         const pct = Math.round(nextVolume * 100);
-        target.style.background = `linear-gradient(90deg, #1DB954 0%, #1DB954 ${pct}%, #1E1E1E ${pct}%)`;
+        target.style.background = `linear-gradient(90deg, var(--md-sys-color-primary) 0%, var(--md-sys-color-primary) ${pct}%, var(--md-sys-color-surface-container-highest) ${pct}%)`;
       }
     } else if (target.id === 'volume-slider') {
       const nextVolume = Number.parseFloat(target.value) / 100;
-      if (!Number.isNaN(nextVolume)) setVolume(nextVolume);
+      if (!Number.isNaN(nextVolume)) {
+        setVolume(nextVolume);
+        const pct = Math.round(nextVolume * 100);
+        target.style.background = `linear-gradient(90deg, var(--md-sys-color-primary) 0%, var(--md-sys-color-primary) ${pct}%, var(--md-sys-color-surface-container-highest) ${pct}%)`;
+      }
     }
   });
 

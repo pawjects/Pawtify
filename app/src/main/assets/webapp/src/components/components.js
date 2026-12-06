@@ -3,7 +3,6 @@ import { state } from '../config/config.js';
 import { getSongById, dedupeSongs, rememberSongs } from '../core/details.js';
 import { fetchPlaylistDetails } from '../services/apiMapping.js';
 import { isArtistFollowed, isPlaylistSaved, isAlbumSaved } from './player.js';
-import { RECOMMENDED_STATIONS } from './home.js';
 
 export function renderSongRowSkeleton() {
   return `
@@ -14,6 +13,19 @@ export function renderSongRowSkeleton() {
         <div class="skeleton skeleton-text-sub" style="width: 40%;"></div>
       </div>
       <div class="skeleton skeleton-text-sub" style="width: 36px; margin-left: auto;"></div>
+    </div>
+  `;
+}
+
+export function renderVideoRowSkeleton() {
+  return `
+    <div class="video-skeleton-row" aria-hidden="true">
+      <div class="skeleton video-skeleton-thumb"></div>
+      <div class="skeleton-text-wrap">
+        <div class="skeleton skeleton-text-main" style="width: 78%;"></div>
+        <div class="skeleton skeleton-text-sub" style="width: 52%;"></div>
+        <div class="skeleton skeleton-text-sub" style="width: 34%;"></div>
+      </div>
     </div>
   `;
 }
@@ -94,6 +106,7 @@ export function renderHomeScrollCard(song, index, source, playlistId = '') {
 
 export function renderSearchResults() {
   const songs = state.searchResults?.songs || [];
+  const videos = state.searchResults?.videos || [];
   const artists = state.searchResults?.artists || [];
   const playlists = state.searchResults?.playlists || [];
   const albums = state.searchResults?.albums || [];
@@ -103,6 +116,7 @@ export function renderSearchResults() {
     <div class="search-tabs-bar" role="tablist">
       <button class="search-tab-pill ${currentTab === 'all' ? 'active' : ''}" data-action="set-search-tab" data-value="all" type="button" role="tab" aria-selected="${currentTab === 'all'}">All</button>
       <button class="search-tab-pill ${currentTab === 'songs' ? 'active' : ''}" data-action="set-search-tab" data-value="songs" type="button" role="tab" aria-selected="${currentTab === 'songs'}">Songs</button>
+      <button class="search-tab-pill ${currentTab === 'videos' ? 'active' : ''}" data-action="set-search-tab" data-value="videos" type="button" role="tab" aria-selected="${currentTab === 'videos'}">Videos</button>
       <button class="search-tab-pill ${currentTab === 'artists' ? 'active' : ''}" data-action="set-search-tab" data-value="artists" type="button" role="tab" aria-selected="${currentTab === 'artists'}">Artists</button>
       <button class="search-tab-pill ${currentTab === 'playlists' ? 'active' : ''}" data-action="set-search-tab" data-value="playlists" type="button" role="tab" aria-selected="${currentTab === 'playlists'}">Playlists</button>
       <button class="search-tab-pill ${currentTab === 'albums' ? 'active' : ''}" data-action="set-search-tab" data-value="albums" type="button" role="tab" aria-selected="${currentTab === 'albums'}">Albums</button>
@@ -124,13 +138,16 @@ export function renderSearchResults() {
           </div>
         </div>
         <div style="margin-top: 24px;">
-          <h2 class="search-section-title">Artists</h2>
-          <div class="card-grid">${Array(4).fill('').map(() => renderCardSkeleton(true)).join('')}</div>
+          <h2 class="search-section-title">Videos</h2>
+          <div class="video-results-list">${Array(4).fill('').map(() => renderVideoRowSkeleton()).join('')}</div>
         </div>
       `;
     }
     if (currentTab === 'songs') {
       return `${tabsBar}<div class="song-table">${Array(8).fill('').map(() => renderSongRowSkeleton()).join('')}</div>`;
+    }
+    if (currentTab === 'videos') {
+      return `${tabsBar}<div class="video-results-list">${Array(8).fill('').map(() => renderVideoRowSkeleton()).join('')}</div>`;
     }
     if (currentTab === 'artists') {
       return `${tabsBar}<div class="card-grid">${Array(8).fill('').map(() => renderCardSkeleton(true)).join('')}</div>`;
@@ -152,7 +169,13 @@ export function renderSearchResults() {
     </div>
   `;
 
-  if (!songs.length && !artists.length && !playlists.length && !albums.length) {
+  if (
+    !songs.length &&
+    !videos.length &&
+    !artists.length &&
+    !playlists.length &&
+    !albums.length
+  ) {
     return `${tabsBar}${noResultsHTML}`;
   }
 
@@ -164,6 +187,7 @@ export function renderSearchResults() {
     const artistExactMatch = artists.find((a) => (a.name || '').toLowerCase() === qLower);
     const topArtist = artistExactMatch || null;
     const topSong = songs[0] || null;
+    const topVideo = !topSong && videos[0] ? videos[0] : null;
 
     let topResultHTML = '';
     if (topArtist) {
@@ -192,9 +216,24 @@ export function renderSearchResults() {
           </button>
         </div>
       `;
+    } else if (topVideo) {
+      topResultHTML = `
+        <div class="search-top-card" data-action="play-song" data-song-id="${escapeHTML(topVideo.id)}" data-source="search-videos" role="button" tabindex="0">
+          <img class="search-top-cover search-top-video-cover" src="${escapeHTML(topVideo.coverUrl)}" alt="${escapeHTML(topVideo.title)}" draggable="false" onerror="this.onerror=null;this.src='/assets/pawtify.png'" />
+          <div class="search-top-meta">
+            <span class="search-top-badge">Video</span>
+            <h3 class="search-top-title">${escapeHTML(topVideo.title)}</h3>
+            <p class="search-top-artist">${escapeHTML(topVideo.artist)}</p>
+          </div>
+          <button class="search-top-play-btn" data-action="play-song" data-song-id="${escapeHTML(topVideo.id)}" data-source="search-videos" type="button" aria-label="Play ${escapeHTML(topVideo.title)}">
+            <span class="material-symbols-rounded">play_arrow</span>
+          </button>
+        </div>
+      `;
     }
 
     const topSongs = songs.slice(0, 4);
+    const topVideos = videos.slice(0, 4);
 
     content = `
       <div class="search-all-grid">
@@ -224,6 +263,22 @@ export function renderSearchResults() {
             : ''
         }
       </div>
+
+      ${
+        topVideos.length
+          ? `
+        <section class="search-section">
+          <div class="search-section-head">
+            <h2 class="search-section-title">Videos</h2>
+            <button class="btn-text-see-all" data-action="set-search-tab" data-value="videos" type="button">Show all</button>
+          </div>
+          <div class="video-results-list">
+            ${topVideos.map((v, i) => renderVideoRow(v, i + 1)).join('')}
+          </div>
+        </section>
+      `
+          : ''
+      }
 
       ${
         artists.length
@@ -277,6 +332,10 @@ export function renderSearchResults() {
     content = songs.length
       ? `<div class="song-table">${songs.map((s, i) => renderSongRow(s, i + 1, 'search')).join('')}</div>`
       : `<div class="search-empty-state"><p class="search-empty-sub">No songs found for "${escapeHTML(state.searchQuery)}".</p></div>`;
+  } else if (currentTab === 'videos') {
+    content = videos.length
+      ? `<div class="video-results-list">${videos.map((v, i) => renderVideoRow(v, i + 1)).join('')}</div>`
+      : `<div class="search-empty-state"><p class="search-empty-sub">No YouTube videos found for "${escapeHTML(state.searchQuery)}".</p></div>`;
   } else if (currentTab === 'artists') {
     content = artists.length
       ? `<div class="card-grid">${artists.map((a, i) => renderArtistSearchCard(a, i)).join('')}</div>`
@@ -477,7 +536,7 @@ export function renderLibraryPage() {
     const likedSongsRow = `
       <article class="library-list-item" data-action="navigate" data-path="/playlist/liked" role="button" tabindex="0">
         <div class="library-item-thumb-gradient">
-          <span class="material-symbols-rounded" style="color: #fff; font-size: 1.4rem;">favorite</span>
+          <span class="material-symbols-rounded" style="font-size: 1.4rem;">favorite</span>
         </div>
         <div class="library-item-info">
           <h3 class="library-item-title">Liked Songs</h3>
@@ -515,7 +574,7 @@ export function renderLibraryPage() {
             <span class="material-symbols-rounded">queue_music</span>
             <h2>No playlists yet</h2>
             <p>Create a playlist to build your collection.</p>
-            <button class="btn btn-primary" data-action="open-create-playlist" type="button" style="margin-top: 14px; background: #1ed760; color: #121212; font-weight: 700; border-radius: 999px;">
+            <button class="btn btn-primary" data-action="open-create-playlist" type="button" style="margin-top: 14px;">
               <span class="material-symbols-rounded">add</span> New Playlist
             </button>
           </div>
@@ -551,8 +610,8 @@ export function renderLibraryPage() {
       <div class="library-list-container">
         ${!isAppInstalled() ? `
         <article class="library-list-item install-pwa-row" data-action="install-pwa" role="button" tabindex="0">
-          <div class="library-item-thumb-gradient" style="background: #1a1a1a;">
-            <span class="material-symbols-rounded" style="color: #1db954; font-size: 1.3rem;">download</span>
+          <div class="library-item-thumb-gradient m3e-tonal-icon">
+            <span class="material-symbols-rounded">download</span>
           </div>
           <div class="library-item-info">
             <h3 class="library-item-title">Offline Cache &amp; PWA</h3>
@@ -564,8 +623,8 @@ export function renderLibraryPage() {
         </article>
         ` : ''}
         <article class="library-list-item" data-action="export-library" role="button" tabindex="0">
-          <div class="library-item-thumb-gradient" style="background: #1a1a1a;">
-            <span class="material-symbols-rounded" style="color: #1db954; font-size: 1.3rem;">upload</span>
+          <div class="library-item-thumb-gradient m3e-tonal-icon">
+            <span class="material-symbols-rounded">upload</span>
           </div>
           <div class="library-item-info">
             <h3 class="library-item-title">Export Library Backup</h3>
@@ -892,7 +951,7 @@ export function renderPlaylistPage(playlistId) {
           </button>
         </div>
 
-        <button class="playlist-fab-play" data-action="play-all-playlist" data-playlist-id="${escapeHTML(playlist.id)}" type="button" aria-label="${isPlayingThis ? 'Pause' : 'Play'}">
+        <button class="playlist-fab-play ${isPlayingThis ? 'is-playing' : ''}" data-action="play-all-playlist" data-playlist-id="${escapeHTML(playlist.id)}" type="button" aria-label="${isPlayingThis ? 'Pause' : 'Play'}">
           <span class="material-symbols-rounded">${isPlayingThis ? 'pause' : 'play_arrow'}</span>
         </button>
       </div>
@@ -931,12 +990,64 @@ export function renderSongRow(song, index, source, playlistId = '') {
    `;
 }
 
+export function renderVideoRow(video, index) {
+  if (!video) return '';
+  rememberSongs([video]);
+  const active = state.currentSong?.id === video.id;
+  const thumb = video.coverUrl || `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`;
+  const metaParts = [video.artist || 'YouTube'];
+  if (video.views) {
+    metaParts.push(/view/i.test(video.views) ? video.views : `${video.views} views`);
+  }
+  if (video.published) metaParts.push(video.published);
+
+  return `
+    <div class="video-row ${active ? 'active' : ''}" data-action="play-song" data-song-id="${escapeHTML(video.id)}" data-source="search-videos" role="button" tabindex="0">
+      <div class="video-thumb-wrap">
+        <img class="video-thumb" src="${escapeHTML(thumb)}" alt="${escapeHTML(video.title)}" draggable="false" loading="lazy" onerror="this.onerror=null;this.src='/assets/pawtify.png'" />
+        ${
+          video.duration && video.duration !== '0:00'
+            ? `<span class="video-duration-badge">${escapeHTML(video.duration)}</span>`
+            : ''
+        }
+        <div class="video-thumb-overlay">
+          ${
+            active && state.isPlaying
+              ? `<div class="animated-equalizer" aria-label="Currently playing">
+                   <span class="eq-bar eq-bar-1"></span>
+                   <span class="eq-bar eq-bar-2"></span>
+                   <span class="eq-bar eq-bar-3"></span>
+                 </div>`
+              : `<span class="material-symbols-rounded">play_arrow</span>`
+          }
+        </div>
+      </div>
+      <div class="video-meta">
+        <div class="video-title">${escapeHTML(video.title)}</div>
+        <div class="video-sub">
+          <span class="video-channel">${escapeHTML(metaParts[0])}</span>
+          ${
+            metaParts.length > 1
+              ? `<span class="video-extra">${escapeHTML(' • ' + metaParts.slice(1).join(' • '))}</span>`
+              : ''
+          }
+        </div>
+      </div>
+      <div class="song-actions">
+        <button class="song-action-btn song-menu-trigger" data-action="open-track-menu" data-song-id="${escapeHTML(video.id)}" type="button" aria-label="More options for ${escapeHTML(video.title)}" title="More options">
+          <span class="material-symbols-rounded">more_vert</span>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
 export function renderPlaylistCard(playlist, index) {
   if (!playlist) return '';
   const rawCover =
     playlist.songs && playlist.songs.length > 0
       ? playlist.songs[0].coverUrl
-      : 'https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?auto=format&fit=crop&q=80&w=300&h=300';
+      : '/assets/pawtify.png';
   const coverUrl = getOptimizedArtwork(rawCover, 320);
   const isSaved = isPlaylistSaved(playlist.id);
   const isCustomUserPlaylist = state.playlists.some((p) => p.id === playlist.id);
@@ -965,9 +1076,7 @@ export function renderPlaylistCard(playlist, index) {
 
 export function renderPlaylistSearchCard(playlist, index) {
   if (!playlist) return '';
-  const rawCover =
-    playlist.imageUrl ||
-    'https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?auto=format&fit=crop&q=80&w=300&h=300';
+  const rawCover = playlist.imageUrl || '/assets/pawtify.png';
   const coverUrl = getOptimizedArtwork(rawCover, 320);
   const isSaved = isPlaylistSaved(playlist.id);
   return `
@@ -1011,9 +1120,7 @@ export function renderAlbumSearchCard(album, index) {
 
 export function renderArtistSearchCard(artist, index) {
   if (!artist) return '';
-  const rawCover =
-    artist.imageUrl ||
-    'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&q=80&w=300&h=300';
+  const rawCover = artist.imageUrl || '/assets/pawtify.png';
   const coverUrl = getOptimizedArtwork(rawCover, 320);
   const isFollowed = isArtistFollowed(artist.name);
   return `
@@ -1033,106 +1140,17 @@ export function renderArtistSearchCard(artist, index) {
   `;
 }
 
-
-const TRENDING_SEARCH_SHORTCUTS = [
-  { label: 'Prateek Kuhad', icon: 'music_note' },
-  { label: 'Arijit Singh', icon: 'mic' },
-  { label: 'Lo-Fi Chill', icon: 'headphones' },
-  { label: 'Anuv Jain', icon: 'favorite' },
-  { label: 'Desi Hip Hop', icon: 'local_fire_department' },
-  { label: 'Indie Rock', icon: 'bolt' },
-  { label: 'Late Night', icon: 'bedtime' },
-];
-
-const DISCOVER_ITEMS = [
-  {
-    tag: '#bollywood lofi',
-    title: 'Tu Hai Kahan',
-    artist: 'AUR',
-    bg: 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?auto=format&fit=crop&q=80&w=320&h=480',
-    query: 'Tu Hai Kahan AUR',
-  },
-  {
-    tag: '#hindi pop',
-    title: 'Husn',
-    artist: 'Anuv Jain',
-    bg: 'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?auto=format&fit=crop&q=80&w=320&h=480',
-    query: 'Husn Anuv Jain',
-  },
-  {
-    tag: '#playful',
-    title: 'Iraaday',
-    artist: 'Abdul Hannan',
-    bg: 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?auto=format&fit=crop&q=80&w=320&h=480',
-    query: 'Iraaday Abdul Hannan',
-  },
-  {
-    tag: '#chill lofi',
-    title: 'Akhiyaan',
-    artist: 'Mitraz',
-    bg: 'https://images.unsplash.com/photo-1501386761578-eac5c94b800a?auto=format&fit=crop&q=80&w=320&h=480',
-    query: 'Akhiyaan Mitraz',
-  },
-  {
-    tag: '#trending beats',
-    title: 'Kesariya',
-    artist: 'Arijit Singh',
-    bg: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&q=80&w=320&h=480',
-    query: 'Kesariya Arijit Singh',
-  },
-];
-
-const SEARCH_CATEGORIES_SPOTIFY = [
-  {
-    name: 'Music',
-    color: '#dc148c',
-    image: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&q=80&w=200&h=200',
-  },
-  {
-    name: 'Podcasts',
-    color: '#006450',
-    image: 'https://images.unsplash.com/photo-1590602847861-f357a9332bbc?auto=format&fit=crop&q=80&w=200&h=200',
-  },
-  {
-    name: 'Live Events',
-    color: '#8400e7',
-    image: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&q=80&w=200&h=200',
-  },
-  {
-    name: 'Home of I-Pop',
-    color: '#e91429',
-    image: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&q=80&w=200&h=200',
-  },
-  {
-    name: 'Made For You',
-    color: '#1e3264',
-    image: 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?auto=format&fit=crop&q=80&w=200&h=200',
-  },
-  {
-    name: 'Upcoming Releases',
-    color: '#e8115b',
-    image: 'https://images.unsplash.com/photo-1511735111819-9a3f7709049c?auto=format&fit=crop&q=80&w=200&h=200',
-  },
-  {
-    name: 'New Releases',
-    color: '#ba5d07',
-    image: 'https://images.unsplash.com/photo-1487180144351-b8472da7d491?auto=format&fit=crop&q=80&w=200&h=200',
-  },
-  {
-    name: 'Hindi',
-    color: '#8c1932',
-    image: 'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?auto=format&fit=crop&q=80&w=200&h=200',
-  },
-  {
-    name: 'Punjabi',
-    color: '#b06239',
-    image: 'https://images.unsplash.com/photo-1501386761578-eac5c94b800a?auto=format&fit=crop&q=80&w=200&h=200',
-  },
-  {
-    name: 'Charts',
-    color: '#8d67ab',
-    image: 'https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?auto=format&fit=crop&q=80&w=200&h=200',
-  },
+const SEARCH_CATEGORIES_M3E = [
+  { name: 'Music', icon: 'music_note', tone: 'cat-emerald' },
+  { name: 'Hindi', icon: 'graphic_eq', tone: 'cat-rose' },
+  { name: 'Indie', icon: 'album', tone: 'cat-teal' },
+  { name: 'Lo-Fi Chill', icon: 'headphones', tone: 'cat-indigo' },
+  { name: 'Punjabi', icon: 'local_fire_department', tone: 'cat-amber' },
+  { name: 'New Releases', icon: 'new_releases', tone: 'cat-violet' },
+  { name: 'Acoustic', icon: 'piano', tone: 'cat-sage' },
+  { name: 'Charts', icon: 'trending_up', tone: 'cat-coral' },
+  { name: 'Late Night', icon: 'bedtime', tone: 'cat-slate' },
+  { name: 'Live Events', icon: 'stadium', tone: 'cat-cyan' },
 ];
 
 export function renderSearchCategories() {
@@ -1146,18 +1164,18 @@ export function renderSearchCategories() {
         <div class="search-recent-section">
           <div class="search-section-head">
             <h2 class="search-section-title">Recent searches</h2>
-            <button class="btn btn-soft" data-action="clear-search-history" type="button" style="font-size: 0.75rem; padding: 4px 10px; border-radius: 6px; color: var(--muted);">
+            <button class="btn btn-soft btn-sm" data-action="clear-search-history" type="button">
               Clear
             </button>
           </div>
-          <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+          <div class="recent-search-chips-wrap">
             ${recentQueries.map(item => `
-              <div class="recent-search-pill" style="display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1);">
-                <button class="recent-search-text-btn" data-action="use-recent-search" data-query="${escapeHTML(item.query)}" type="button" style="background: none; border: none; padding: 0; color: var(--text); font-size: 0.8125rem; cursor: pointer; display: flex; align-items: center; gap: 6px;">
-                  <span class="material-symbols-rounded" style="font-size: 0.75rem; color: var(--muted);">history</span>
+              <div class="recent-search-pill">
+                <button class="recent-search-text-btn" data-action="use-recent-search" data-query="${escapeHTML(item.query)}" type="button">
+                  <span class="material-symbols-rounded">history</span>
                   <span>${escapeHTML(item.query)}</span>
                 </button>
-                <button class="recent-search-del-btn" data-action="remove-recent-search" data-type="query" data-id="${escapeHTML(item.query)}" type="button" aria-label="Remove search" style="background: none; border: none; padding: 0; color: var(--muted); cursor: pointer; font-size: 0.75rem; display: flex; align-items: center;" title="Remove">
+                <button class="recent-search-del-btn" data-action="remove-recent-search" data-type="query" data-id="${escapeHTML(item.query)}" type="button" aria-label="Remove search" title="Remove">
                   <span class="material-symbols-rounded">close</span>
                 </button>
               </div>
@@ -1166,14 +1184,13 @@ export function renderSearchCategories() {
         </div>
       ` : ''}
 
-      <!-- Browse All 2-Column Angled Category Grid -->
       <section class="search-browse-section">
         <h2 class="search-section-title" style="margin-bottom: 14px;">Browse all</h2>
         <div class="category-grid-spotify">
-          ${SEARCH_CATEGORIES_SPOTIFY.map((cat) => `
-            <div class="category-card-angled" data-action="search-category" data-category="${escapeHTML(cat.name)}" tabindex="0" role="button" style="background-color: ${cat.color};">
+          ${SEARCH_CATEGORIES_M3E.map((cat) => `
+            <div class="category-card-angled ${cat.tone}" data-action="search-category" data-category="${escapeHTML(cat.name)}" tabindex="0" role="button">
               <span class="category-card-title">${escapeHTML(cat.name)}</span>
-              <img class="angled-thumb" src="${cat.image}" alt="" loading="lazy" draggable="false" />
+              <span class="material-symbols-rounded category-card-glyph" aria-hidden="true">${cat.icon}</span>
             </div>
           `).join('')}
         </div>
