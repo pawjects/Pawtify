@@ -22,6 +22,24 @@ export async function searchSongs(query, page = 0, limit = 15, signal = null) {
   }
 }
 
+export async function searchVideos(query, limit = 24, signal = null) {
+  try {
+    const res = await fetch(
+      `/api/search?q=${encodeURIComponent(query)}&type=videos`,
+      { signal }
+    );
+    const data = await res.json();
+    if (!data || !data.items) return [];
+    return data.items
+      .slice(0, limit)
+      .map((x) => mapServerSong({ ...x, resultType: 'video', isVideo: true }))
+      .filter((v) => v && v.id);
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    return [];
+  }
+}
+
 export async function searchPlaylists(query, limit = 12, signal = null) {
   try {
     const res = await fetch(
@@ -132,7 +150,7 @@ export async function searchAll(query, signal = null) {
       { signal }
     );
     const data = await res.json();
-    if (!data) return { songs: [], artists: [], playlists: [], albums: [] };
+    if (!data) return { songs: [], videos: [], artists: [], playlists: [], albums: [] };
 
     const songs = (data.songs || [])
       .filter(isValidMusicContent)
@@ -140,6 +158,11 @@ export async function searchAll(query, signal = null) {
       .slice(0, 20)
       .map(mapServerSong)
       .filter((s) => s && s.id);
+
+    const videos = (data.videos || [])
+      .slice(0, 24)
+      .map((x) => mapServerSong({ ...x, resultType: 'video', isVideo: true }))
+      .filter((v) => v && v.id);
 
     const artists = (data.artists || []).slice(0, 10).map((x) => {
       let aName = (x.title || x.uploaderName || 'Unknown Artist').trim();
@@ -197,10 +220,10 @@ export async function searchAll(query, signal = null) {
       };
     }).filter(a => a.id);
 
-    return { songs, artists, playlists, albums };
+    return { songs, videos, artists, playlists, albums };
   } catch (e) {
     if (e.name === 'AbortError') throw e;
-    return { songs: [], artists: [], playlists: [], albums: [] };
+    return { songs: [], videos: [], artists: [], playlists: [], albums: [] };
   }
 }
 
@@ -248,40 +271,41 @@ export async function fetchPlaylistDetails(playlistId, signal = null) {
   }
 }
 
-export async function getSongRecommendations(id, limit = 12) {
+export async function getSongRecommendations(id, limit = 25, excludeIds = []) {
   const targetId = id || state.currentSong?.id;
   if (!targetId) return [];
 
-  const currentSong =
-    state.currentSong?.id === targetId ? state.currentSong : null;
-  const currentTitleLower = (currentSong?.title || '').toLowerCase().trim();
+  const excludeSet = new Set(
+    [targetId, ...(Array.isArray(excludeIds) ? excludeIds : [])]
+      .filter(Boolean)
+      .map(String)
+  );
 
   try {
+    const excludeParam = excludeSet.size
+      ? `&exclude=${encodeURIComponent(Array.from(excludeSet).slice(0, 60).join(','))}`
+      : '';
     const res = await fetch(
-      `/api/search?type=recommendations&q=${encodeURIComponent(targetId)}`
+      `/api/search?type=recommendations&q=${encodeURIComponent(targetId)}${excludeParam}`
     );
     if (res.ok) {
       const data = await res.json();
+      if (data?.radioPlaylistId) {
+        state.radioPlaylistId = String(data.radioPlaylistId);
+      }
       if (data && Array.isArray(data.items) && data.items.length > 0) {
-        const mapped = data.items
-          .filter(isValidMusicContent)
-          .map(mapServerSong)
-          .filter((s) => s && s.id && s.id !== targetId)
-          // Exclude exact title matches or duplicate remixes of the current track
-          .filter((s) => {
-            if (!currentTitleLower) return true;
-            const t = (s.title || '').toLowerCase().trim();
-            if (t === currentTitleLower) return false;
-            const cleanT = t.replace(/\(.*?\)|\[.*?\]/g, '').trim();
-            const cleanCur = currentTitleLower
-              .replace(/\(.*?\)|\[.*?\]/g, '')
-              .trim();
-            if (cleanT && cleanCur && cleanT === cleanCur) return false;
-            return true;
-          });
-
+        const seen = new Set();
+        const mapped = [];
+        for (const raw of data.items) {
+          const song = mapServerSong(raw);
+          if (!song || !song.id) continue;
+          if (excludeSet.has(song.id) || seen.has(song.id)) continue;
+          seen.add(song.id);
+          mapped.push(song);
+          if (mapped.length >= limit) break;
+        }
         if (mapped.length > 0) {
-          return mapped.slice(0, limit);
+          return mapped;
         }
       }
     }
@@ -289,17 +313,16 @@ export async function getSongRecommendations(id, limit = 12) {
     console.warn('Recommendation API fetch error:', err);
   }
 
-  // Musical similarity fallback: search artist mix/radio, excluding current title
-  if (currentSong?.artist) {
+  // Fallback: artist mix if Up Next radio is momentarily unavailable
+  const seedSong =
+    state.currentSong?.id === targetId ? state.currentSong : null;
+  if (seedSong?.artist) {
     try {
-      const query = `${currentSong.artist} mix`;
+      const query = `${seedSong.artist} mix`;
       const searchRes = await searchSongs(query, 0, limit + 6);
-      const filtered = searchRes
-        .filter((s) => s && s.id && s.id !== targetId)
-        .filter((s) => {
-          if (!currentTitleLower) return true;
-          return !s.title.toLowerCase().includes(currentTitleLower);
-        });
+      const filtered = searchRes.filter(
+        (s) => s && s.id && !excludeSet.has(s.id)
+      );
       if (filtered.length > 0) return filtered.slice(0, limit);
     } catch (_) {}
   }
@@ -307,7 +330,7 @@ export async function getSongRecommendations(id, limit = 12) {
   return [];
 }
 
-export async function getNextSong(currentSongId) {
+export async function getNextSong(currentSongId, excludeIds = []) {
   if (!currentSongId) {
     const pool = state.trendingSongs.length
       ? state.trendingSongs
@@ -317,11 +340,19 @@ export async function getNextSong(currentSongId) {
     if (!pool.length) return null;
     return pool[Math.floor(Math.random() * pool.length)];
   }
-  const suggestions = await getSongRecommendations(currentSongId, 14);
-  const next = suggestions.find(
-    (song) => !state.recentlyPlayed.includes(song.id)
+  const mergedExcludes = Array.from(
+    new Set([
+      ...(Array.isArray(excludeIds) ? excludeIds : []),
+      ...(state.queue || []).map((s) => s?.id).filter(Boolean),
+      ...(state.recentlyPlayed || []).slice(0, 20),
+    ])
   );
-  return next || suggestions[0] || null;
+  const suggestions = await getSongRecommendations(
+    currentSongId,
+    15,
+    mergedExcludes
+  );
+  return suggestions[0] || null;
 }
 
 export async function fetchSearchSuggestions(query, signal = null) {

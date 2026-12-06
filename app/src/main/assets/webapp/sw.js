@@ -1,8 +1,8 @@
 /* =============================================
-   Pawtify Service Worker v3.0.0-md3
+   Pawtify Service Worker v4.0.0-m3e
    Seamless Lifecycle & Network-First Scripts & HTML Caching
    ============================================= */
-const CACHE_VERSION = 'v3.0.0-md3';
+const CACHE_VERSION = 'v4.0.0-m3e';
 const CACHE_NAME = `pawtify-app-shell-${CACHE_VERSION}`;
 const DYNAMIC_CACHE = `pawtify-dynamic-${CACHE_VERSION}`;
 const API_CACHE = `pawtify-api-${CACHE_VERSION}`;
@@ -13,8 +13,8 @@ const CURRENT_CACHES = [CACHE_NAME, DYNAMIC_CACHE, API_CACHE, MEDIA_CACHE];
 const ASSETS = [
   '/',
   '/index.html',
-  '/styles.css?v=3.0.0-md3',
-  '/src/main.js?v=3.0.0-md3',
+  '/styles.css?v=4.0.0-m3e',
+  '/src/main.js?v=4.0.0-m3e',
   '/manifest.webmanifest',
   '/assets/pawtify.png',
   '/assets/icon-192.png',

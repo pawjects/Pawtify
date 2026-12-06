@@ -45,7 +45,7 @@ export function renderPlayerBar(force = false) {
        <div class="player-controls">
          <button class="control-btn ${state.shuffleMode ? 'shuffle-active' : ''}" data-action="toggle-shuffle" type="button" aria-label="Shuffle"><span class="material-symbols-rounded">shuffle</span></button>
          <button class="control-btn" data-action="prev-track" type="button" aria-label="Previous"><span class="material-symbols-rounded">skip_previous</span></button>
-         <button class="control-btn main" data-action="toggle-play" type="button" aria-label="Play/Pause">
+         <button class="control-btn main ${state.isPlaying ? 'is-playing' : ''}" data-action="toggle-play" type="button" aria-label="Play/Pause">
            ${state.isPlaying ? '<span class="material-symbols-rounded">pause</span>' : '<span class="material-symbols-rounded">play_arrow</span>'}
          </button>
          <button class="control-btn" data-action="next-track" type="button" aria-label="Next"><span class="material-symbols-rounded">skip_next</span></button>
@@ -55,18 +55,18 @@ export function renderPlayerBar(force = false) {
        </div>
        <div class="progress-row">
          <span class="time-label" id="time-current">${formatTime(state.progress)}</span>
-         <input id="seekbar" class="seekbar" type="range" min="0" max="${Math.max(1, Math.floor(state.duration || song.durationSec || 1))}" value="${Math.floor(state.progress || 0)}" />
+         <input id="seekbar" class="seekbar" type="range" min="0" max="${Math.max(1, Math.floor(state.duration || song.durationSec || 1))}" value="${Math.floor(state.progress || 0)}" aria-label="Seek track" />
          <span class="time-label" id="time-total">${formatTime(state.duration || song.durationSec || 0)}</span>
        </div>
      </div>
 
      <div class="player-bar-right">
        <button class="control-btn ${state.videoVisible ? 'active' : ''}" data-action="toggle-video" type="button" aria-label="Toggle Video Mode" title="Watch Video"><span class="material-symbols-rounded">tv</span></button>
-       <button class="control-btn" data-action="open-queue" type="button" aria-label="Queue"><span class="material-symbols-rounded">queue_music</span></button>
-       <button class="control-btn" data-action="open-playlist-picker" data-song-id="${escapeHTML(song.id)}" type="button" aria-label="Add to playlist"><span class="material-symbols-rounded">add</span></button>
-       <button class="control-btn" data-action="open-song-details" type="button" aria-label="Details"><span class="material-symbols-rounded">info</span></button>
-       <span class="material-symbols-rounded" style="color:var(--muted); font-size:1.15rem;">volume_up</span>
-       <input id="volume-slider" class="volume-slider" type="range" min="0" max="100" value="${Math.round(state.volume * 100)}" />
+       <button class="control-btn" data-action="open-queue" type="button" aria-label="Queue" title="Up next"><span class="material-symbols-rounded">queue_music</span></button>
+       <button class="control-btn" data-action="open-playlist-picker" data-song-id="${escapeHTML(song.id)}" type="button" aria-label="Add to playlist" title="Add to playlist"><span class="material-symbols-rounded">playlist_add</span></button>
+       <button class="control-btn" data-action="open-song-details" type="button" aria-label="Details" title="Track details"><span class="material-symbols-rounded">info</span></button>
+       <span class="material-symbols-rounded player-volume-icon">volume_up</span>
+       <input id="volume-slider" class="volume-slider" type="range" min="0" max="100" value="${Math.round(state.volume * 100)}" aria-label="Volume" />
      </div>
    `;
 }
@@ -102,7 +102,7 @@ export function renderMiniPlayer(force = false) {
          </div>
        </div>
        <div class="mini-player-btns">
-         <button class="mini-player-btn mini-player-play-btn" data-action="toggle-play" type="button" aria-label="${state.isPlaying ? 'Pause' : 'Play'}">
+         <button class="mini-player-btn mini-player-play-btn ${state.isPlaying ? 'is-playing' : ''}" data-action="toggle-play" type="button" aria-label="${state.isPlaying ? 'Pause' : 'Play'}">
            ${state.isPlaying ? '<span class="material-symbols-rounded">pause</span>' : '<span class="material-symbols-rounded">play_arrow</span>'}
          </button>
          <button class="mini-player-btn mini-player-dismiss-btn" data-action="dismiss-player" type="button" aria-label="Close player">
@@ -193,11 +193,8 @@ export function markActiveNav(targetRoute = null, skipTransition = false) {
     desktopActiveIndex = 3;
   }
 
-  // Mobile active index (3 floating tabs: Home 0, Search 1, You 2)
-  let mobileActiveIndex = 0;
-  if (routeName === 'home') mobileActiveIndex = 0;
-  else if (routeName === 'search') mobileActiveIndex = 1;
-  else mobileActiveIndex = 2; // You (consolidating Library, Playlists, Settings)
+  // Mobile active index (4 tabs: Home 0, Search 1, Library 2, You 3)
+  const mobileActiveIndex = desktopActiveIndex;
 
   const shouldSkip = skipTransition || isInitialNav;
   if (isInitialNav) {
@@ -297,7 +294,7 @@ export function refreshPlaybackUI() {
       seek.value = String(Math.floor(state.progress || 0));
       const pct =
         maxVal > 0 ? (Math.floor(state.progress || 0) / maxVal) * 100 : 0;
-      seek.style.background = `linear-gradient(90deg, var(--green) 0%, var(--green) ${pct}%, #3e3e3e ${pct}%)`;
+      seek.style.background = `linear-gradient(90deg, var(--md-sys-color-primary) 0%, var(--md-sys-color-primary) ${pct}%, var(--md-sys-color-surface-container-highest) ${pct}%)`;
     }
     const fsSeek = document.getElementById('fs-seekbar');
     if (fsSeek) {
@@ -309,7 +306,7 @@ export function refreshPlaybackUI() {
       fsSeek.value = String(Math.floor(state.progress || 0));
       const fsPct =
         fsMax > 0 ? (Math.floor(state.progress || 0) / fsMax) * 100 : 0;
-      fsSeek.style.background = `linear-gradient(90deg, var(--green) 0%, var(--green) ${fsPct}%, #3e3e3e ${fsPct}%)`;
+      fsSeek.style.background = `linear-gradient(90deg, var(--md-sys-color-primary) 0%, var(--md-sys-color-primary) ${fsPct}%, var(--md-sys-color-surface-container-highest) ${fsPct}%)`;
     }
 
     const currentLabel = document.getElementById('time-current');
@@ -334,6 +331,7 @@ export function refreshPlaybackUI() {
   const playToggles = document.querySelectorAll('[data-action="toggle-play"]');
   playToggles.forEach((playToggle) => {
     if (playToggle) {
+      playToggle.classList.toggle('is-playing', Boolean(state.isPlaying && !state.isLoading));
       if (state.isLoading) {
         playToggle.innerHTML = '<span class="material-symbols-rounded play-loading-spinner" aria-label="Buffering audio">progress_activity</span>';
       } else {
@@ -344,22 +342,28 @@ export function refreshPlaybackUI() {
     }
   });
 
+  const fsCoverWrap = document.getElementById('fs-cover-area');
+  if (fsCoverWrap) {
+    fsCoverWrap.classList.toggle('is-playing', Boolean(state.isPlaying));
+  }
+
   const volumeSlider = document.getElementById('volume-slider');
   if (volumeSlider && document.activeElement !== volumeSlider) {
     volumeSlider.value = String(Math.round(state.volume * 100));
     const volPct = Math.round(state.volume * 100);
-    volumeSlider.style.background = `linear-gradient(90deg, var(--green) 0%, var(--green) ${volPct}%, #3e3e3e ${volPct}%)`;
+    volumeSlider.style.background = `linear-gradient(90deg, var(--md-sys-color-primary) 0%, var(--md-sys-color-primary) ${volPct}%, var(--md-sys-color-surface-container-highest) ${volPct}%)`;
   }
   const fsVol = document.getElementById('fs-volume-slider');
   if (fsVol && document.activeElement !== fsVol) {
     const vol = typeof state.volume === 'number' ? Math.max(0, Math.min(1, state.volume)) : 0.7;
     fsVol.value = String(vol);
     const volPct = Math.round(vol * 100);
-    fsVol.style.background = `linear-gradient(90deg, #1DB954 0%, #1DB954 ${volPct}%, #1E1E1E ${volPct}%)`;
+    fsVol.style.background = `linear-gradient(90deg, var(--md-sys-color-primary) 0%, var(--md-sys-color-primary) ${volPct}%, var(--md-sys-color-surface-container-highest) ${volPct}%)`;
   }
 
-  // Ensure active-track class is kept in sync on document body
+  // Ensure active-track and playing classes are kept in sync on document body
   document.body.classList.toggle('has-active-track', !!state.currentSong);
+  document.body.classList.toggle('is-playing', Boolean(state.isPlaying));
 
   // Sync repeat & shuffle icons across controls
   const repeatIconName = state.repeatMode === 'one' ? 'repeat_one' : 'repeat';

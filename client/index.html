@@ -31,7 +31,7 @@
     <meta name="apple-mobile-web-app-title" content="Pawtify" />
     <meta name="application-name" content="Pawtify" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="dark light" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32x32.png" />
@@ -42,7 +42,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&display=swap"
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
       rel="stylesheet"
     />
     <link
@@ -50,6 +50,28 @@
       href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200"
     />
     <script>
+      // Pre-paint Material 3 Expressive theme bootstrap (prevents FOUC across Light, Dark, AMOLED)
+      (function () {
+        try {
+          var raw = localStorage.getItem('pawtify-theme');
+          var theme = raw ? JSON.parse(raw) : 'amoled';
+          if (theme !== 'light' && theme !== 'dark' && theme !== 'amoled') {
+            theme = 'amoled';
+          }
+          document.documentElement.setAttribute('data-theme', theme);
+          var rawDyn = localStorage.getItem('pawtify-dynamic-color');
+          var dyn = rawDyn !== null ? JSON.parse(rawDyn) !== false : true;
+          document.documentElement.setAttribute('data-dynamic-color', dyn ? 'on' : 'off');
+          var metaTheme = document.querySelector('meta[name="theme-color"]');
+          if (metaTheme) {
+            metaTheme.setAttribute(
+              'content',
+              theme === 'light' ? '#f6fbf6' : theme === 'dark' ? '#0f1511' : '#000000'
+            );
+          }
+        } catch (e) {}
+      })();
+
       // Immediate self-healing recovery from stale cached syntax errors
       window.addEventListener('error', function (e) {
         if (e && e.message && e.message.includes('Illegal return statement')) {
@@ -71,7 +93,7 @@
         }
       });
     </script>
-    <link rel="stylesheet" href="/styles.css?v=3.0.0-md3" />
+    <link rel="stylesheet" href="/styles.css?v=4.0.0-m3e" />
   </head>
   <body>
     <!-- PWA Install Prompt -->
@@ -101,7 +123,7 @@
     </div>
 
     <div class="app-container">
-      <!-- Sidebar (Desktop) -->
+      <!-- Adaptive Navigation Drawer / Rail (Medium & Expanded) -->
       <aside class="sidebar" aria-label="Main navigation">
         <div class="sidebar-brand">
           <img src="/assets/pawtify.png" alt="Pawtify" class="sidebar-logo" />
@@ -110,21 +132,21 @@
 
         <nav class="sidebar-nav">
           <div class="sidebar-nav-indicator" id="sidebar-nav-indicator"></div>
-          <button class="nav-link active" data-route="/" type="button">
-            <span class="material-symbols-rounded">home</span>
-            <span>Home</span>
+          <button class="nav-link active" data-route="/" type="button" title="Home">
+            <span class="nav-link-icon-pill"><span class="material-symbols-rounded">home</span></span>
+            <span class="nav-link-label">Home</span>
           </button>
-          <button class="nav-link" data-route="/search" type="button">
-            <span class="material-symbols-rounded">search</span>
-            <span>Search</span>
+          <button class="nav-link" data-route="/search" type="button" title="Search">
+            <span class="nav-link-icon-pill"><span class="material-symbols-rounded">search</span></span>
+            <span class="nav-link-label">Search</span>
           </button>
-          <button class="nav-link" data-route="/library" type="button">
-            <span class="material-symbols-rounded">library_music</span>
-            <span>Your Library</span>
+          <button class="nav-link" data-route="/library" type="button" title="Your Library">
+            <span class="nav-link-icon-pill"><span class="material-symbols-rounded">library_music</span></span>
+            <span class="nav-link-label">Library</span>
           </button>
-          <button class="nav-link" data-route="/you" type="button">
-            <span class="material-symbols-rounded">account_circle</span>
-            <span>You</span>
+          <button class="nav-link" data-route="/you" type="button" title="You">
+            <span class="nav-link-icon-pill"><span class="material-symbols-rounded">account_circle</span></span>
+            <span class="nav-link-label">You</span>
           </button>
         </nav>
 
@@ -155,30 +177,34 @@
         aria-label="Now playing"
       ></footer>
 
-      <!-- Mobile Mini Player -->
+      <!-- Mobile Floating Mini Player -->
       <div class="mini-player" id="mini-player" aria-label="Mini player"></div>
 
-      <!-- Mobile Bottom Nav -->
+      <!-- Compact Material 3 Bottom Navigation Bar -->
       <nav class="mobile-nav" aria-label="Mobile navigation">
         <button class="mobile-nav-item active" data-route="/" type="button" aria-label="Home" title="Home">
           <div class="mobile-nav-pill">
             <span class="material-symbols-rounded">home</span>
           </div>
+          <span class="mobile-nav-label">Home</span>
         </button>
         <button class="mobile-nav-item" data-route="/search" type="button" aria-label="Search" title="Search">
           <div class="mobile-nav-pill">
             <span class="material-symbols-rounded">search</span>
           </div>
+          <span class="mobile-nav-label">Search</span>
         </button>
-        <button class="mobile-nav-item" data-route="/library" type="button" aria-label="Your Library" title="Your Library">
+        <button class="mobile-nav-item" data-route="/library" type="button" aria-label="Library" title="Library">
           <div class="mobile-nav-pill">
             <span class="material-symbols-rounded">library_music</span>
           </div>
+          <span class="mobile-nav-label">Library</span>
         </button>
         <button class="mobile-nav-item" data-route="/you" type="button" aria-label="You" title="You">
           <div class="mobile-nav-pill">
             <span class="material-symbols-rounded">account_circle</span>
           </div>
+          <span class="mobile-nav-label">You</span>
         </button>
       </nav>
     </div>
@@ -239,6 +265,6 @@
         if (closeBtn && banner) banner.style.display = 'none';
       });
     </script>
-    <script type="module" src="/src/main.js?v=3.0.0-md3"></script>
+    <script type="module" src="/src/main.js?v=4.0.0-m3e"></script>
   </body>
 </html>

@@ -32,32 +32,273 @@ import {
   renderMiniPlayer,
   renderSidebarPlaylists,
 } from './playerBar.js';
-import { getNextSong } from '../services/apiMapping.js';
+import {
+  getNextSong,
+  getSongRecommendations,
+} from '../services/apiMapping.js';
 import { renderFullscreenPlayer } from './fullscreen.js';
 import { updateWavyProgress } from './wavyProgress.js';
 import { renderQueuePanel } from './queuePanel.js';
 import { updateDynamicNowPlayingTheme } from '../utils/themeEngine.js';
 import { fetchLyricsForSong } from '../services/lyricsService.js';
 
-export async function play(song, queue = null, autoplay = true) {
+let autoplayRequestToken = 0;
+
+function makeQueueId(idx = 0) {
+  return `qid_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function dedupeQueueById(items) {
+  if (!Array.isArray(items)) return [];
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (!item || !item.id) continue;
+    const key = String(item.id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      ...item,
+      _queueId: item._queueId || makeQueueId(i),
+      _queueSource: item._queueSource || 'user',
+    });
+  }
+  return out;
+}
+
+export function findAutoplayBoundaryIndex() {
+  const queue = state.queue || [];
+  const start = Math.max(0, (state.currentSongIndex || 0) + 1);
+  for (let i = start; i < queue.length; i++) {
+    if (queue[i]?._queueSource === 'autoplay') {
+      return i;
+    }
+  }
+  return queue.length;
+}
+
+export async function populateAutoplayQueue(
+  seedSong,
+  { replaceExistingAutoplay = true, forceRefresh = false } = {}
+) {
+  const token = ++autoplayRequestToken;
+
+  if (state.autoplay === false) {
+    state.autoplayLoading = false;
+    if (replaceExistingAutoplay && Array.isArray(state.queue)) {
+      const curIdx = Math.max(0, state.currentSongIndex || 0);
+      state.queue = state.queue.filter(
+        (item, idx) => idx <= curIdx || item?._queueSource !== 'autoplay'
+      );
+      saveJSON(STORAGE.QUEUE, state.queue);
+      idbSet(STORAGE.QUEUE, state.queue).catch(() => {});
+    }
+    renderQueuePanel();
+    return [];
+  }
+
+  const targetSeed =
+    seedSong ||
+    (state.queue?.length ? state.queue[state.queue.length - 1] : null) ||
+    state.currentSong;
+
+  if (!targetSeed?.id) {
+    state.autoplayLoading = false;
+    renderQueuePanel();
+    return [];
+  }
+
+  if (replaceExistingAutoplay && Array.isArray(state.queue)) {
+    const curIdx = Math.max(0, state.currentSongIndex || 0);
+    state.queue = state.queue.filter(
+      (item, idx) => idx <= curIdx || item?._queueSource !== 'autoplay'
+    );
+  }
+
+  state.autoplayLoading = true;
+  renderQueuePanel();
+
+  try {
+    const excludeIds = new Set(
+      (state.queue || []).map((s) => s?.id).filter(Boolean).map(String)
+    );
+    excludeIds.add(String(targetSeed.id));
+    if (forceRefresh || !replaceExistingAutoplay) {
+      (state.recentlyPlayed || []).slice(0, 15).forEach((id) => {
+        if (id) excludeIds.add(String(id));
+      });
+    }
+
+    const radioTracks = await getSongRecommendations(
+      targetSeed.id,
+      25,
+      Array.from(excludeIds)
+    );
+
+    if (token !== autoplayRequestToken) return [];
+    state.autoplayLoading = false;
+
+    if (state.autoplay === false) {
+      renderQueuePanel();
+      return [];
+    }
+
+    if (radioTracks.length > 0) {
+      rememberSongs(radioTracks);
+      state.recommendedSongs = radioTracks;
+
+      const curIdx = Math.max(0, state.currentSongIndex || 0);
+      const currentQueue = Array.isArray(state.queue) ? state.queue : [];
+      const baseQueue = replaceExistingAutoplay
+        ? currentQueue.filter(
+            (item, idx) => idx <= curIdx || item?._queueSource !== 'autoplay'
+          )
+        : currentQueue;
+
+      const existingIds = new Set(
+        baseQueue.map((s) => String(s?.id || '')).filter(Boolean)
+      );
+      const taggedRadio = radioTracks
+        .filter((s) => s && s.id && !existingIds.has(String(s.id)))
+        .map((s, idx) => ({
+          ...s,
+          _queueSource: 'autoplay',
+          _queueId: makeQueueId(idx),
+        }));
+
+      state.queue = [...baseQueue, ...taggedRadio];
+      saveJSON(STORAGE.QUEUE, state.queue);
+      idbSet(STORAGE.QUEUE, state.queue).catch(() => {});
+    }
+
+    renderQueuePanel();
+    return radioTracks;
+  } catch (err) {
+    if (token === autoplayRequestToken) {
+      state.autoplayLoading = false;
+      renderQueuePanel();
+    }
+    return [];
+  }
+}
+
+export function ensureAutoplayQueueTopUp() {
+  if (state.autoplay === false || state.autoplayLoading || !state.currentSong) {
+    return;
+  }
+  const queue = state.queue || [];
+  const curIdx = Math.max(0, state.currentSongIndex || 0);
+  const remaining = queue.length - 1 - curIdx;
+  if (remaining < 5) {
+    const seed = queue[queue.length - 1] || state.currentSong;
+    populateAutoplayQueue(seed, { replaceExistingAutoplay: false });
+  }
+}
+
+export function syncAutoplayQueueOnToggle() {
+  if (state.autoplay === false) {
+    autoplayRequestToken++;
+    state.autoplayLoading = false;
+    const curIdx = Math.max(0, state.currentSongIndex || 0);
+    state.queue = (state.queue || []).filter(
+      (item, idx) => idx <= curIdx || item?._queueSource !== 'autoplay'
+    );
+    saveJSON(STORAGE.QUEUE, state.queue);
+    idbSet(STORAGE.QUEUE, state.queue).catch(() => {});
+    renderQueuePanel();
+  } else if (state.currentSong) {
+    const seed =
+      state.queue?.length > 0
+        ? state.queue[state.queue.length - 1]
+        : state.currentSong;
+    populateAutoplayQueue(seed, { replaceExistingAutoplay: true });
+  }
+}
+
+export async function startRadioForSong(song) {
+  if (!song || !song.id) return;
+  rememberSongs([song]);
+  state.autoplay = true;
+  saveJSON(STORAGE.AUTOPLAY, true);
+  state.queueContext = song.isVideo ? 'Video Radio' : 'Song Radio';
+
+  if (state.currentSong?.id === song.id) {
+    state.queue = [
+      {
+        ...song,
+        _queueSource: 'user',
+        _queueId: makeQueueId(0),
+      },
+    ];
+    state.currentSongIndex = 0;
+    saveJSON(STORAGE.QUEUE, state.queue);
+    idbSet(STORAGE.QUEUE, state.queue).catch(() => {});
+    showToast(`Started radio for "${song.title}"`);
+    await populateAutoplayQueue(song, {
+      replaceExistingAutoplay: true,
+      forceRefresh: true,
+    });
+    return;
+  }
+
+  showToast(`Started radio for "${song.title}"`);
+  await play(
+    song,
+    [{ ...song, _queueSource: 'user', _queueId: makeQueueId(0) }],
+    true,
+    { startRadio: true }
+  );
+}
+
+export async function play(song, queue = null, autoplay = true, options = {}) {
   if (!song) return;
   let playableSong = song;
   rememberSongs([playableSong]);
   state.currentSong = playableSong;
   updateDynamicLinkPreview(playableSong);
   fetchLyricsForSong(playableSong);
+
+  const isFromQueue = Boolean(options?.fromQueue);
+  const shouldStartRadio =
+    Boolean(options?.startRadio) ||
+    (!isFromQueue && (!queue || queue.length <= 1));
+  const shouldAppendAutoplay = Boolean(options?.appendAutoplay);
+
   if (queue?.length) {
-    state.queue = dedupeSongs(queue);
+    const defaultSource = queue.length > 1 ? 'playlist' : 'user';
+    const prepared = queue.map((item) =>
+      item?._queueSource ? item : { ...item, _queueSource: defaultSource }
+    );
+    state.queue = dedupeQueueById(prepared);
     const index = state.queue.findIndex((item) => item.id === playableSong.id);
-    state.currentSongIndex = index >= 0 ? index : 0;
+    if (index >= 0) {
+      state.currentSongIndex = index;
+    } else {
+      state.queue.unshift({
+        ...playableSong,
+        _queueSource: 'user',
+        _queueId: makeQueueId(0),
+      });
+      state.currentSongIndex = 0;
+    }
   } else {
     const index = state.queue.findIndex((item) => item.id === playableSong.id);
-    if (index >= 0) state.currentSongIndex = index;
-    else {
-      state.queue = dedupeSongs([playableSong, ...state.queue]);
+    if (index >= 0) {
+      state.currentSongIndex = index;
+    } else {
+      state.queue = dedupeQueueById([
+        { ...playableSong, _queueSource: 'user', _queueId: makeQueueId(0) },
+        ...state.queue,
+      ]);
       state.currentSongIndex = 0;
     }
   }
+
+  if (!state.queueContext) {
+    state.queueContext = playableSong.isVideo ? 'Video Radio' : 'Song Radio';
+  }
+
   state.progress = 0;
   state.duration = playableSong.durationSec || 0;
   state.isPlaying = autoplay;
@@ -92,8 +333,24 @@ export async function play(song, queue = null, autoplay = true) {
   addRecentlyPlayed(playableSong.id, playableSong);
   persistPlayer();
   updateDynamicNowPlayingTheme(playableSong, autoplay);
-  await loadRecommendations();
+  renderQueuePanel();
+  refreshPlaybackUI();
   renderCurrentRoute();
+
+  // Populate exact YouTube Music Up Next radio asynchronously without blocking playback/UI
+  if (shouldStartRadio) {
+    populateAutoplayQueue(playableSong, { replaceExistingAutoplay: true });
+  } else if (shouldAppendAutoplay) {
+    const tailSeed =
+      state.queue[state.queue.length - 1] || playableSong;
+    populateAutoplayQueue(tailSeed, { replaceExistingAutoplay: true });
+  } else if (isFromQueue) {
+    ensureAutoplayQueueTopUp();
+    loadRecommendations();
+  } else {
+    ensureAutoplayQueueTopUp();
+    loadRecommendations();
+  }
 }
 
 export function pause() {
@@ -262,27 +519,66 @@ export async function nextTrack() {
     const nextIndex = state.queue.findIndex((s) => s.id === next.id);
     if (nextIndex >= 0) {
       state.currentSongIndex = nextIndex;
-      await play(state.queue[nextIndex], state.queue, true);
+      await play(state.queue[nextIndex], state.queue, true, { fromQueue: true });
       return;
     }
   }
 
   const nextIndex = state.currentSongIndex + 1;
   if (nextIndex < state.queue.length) {
-    await play(state.queue[nextIndex], state.queue, true);
+    await play(state.queue[nextIndex], state.queue, true, { fromQueue: true });
     return;
   }
   if (state.repeatMode === 'all' && state.queue.length > 1) {
-    await play(state.queue[0], state.queue, true);
+    await play(state.queue[0], state.queue, true, { fromQueue: true });
     return;
   }
-  const nextSong = await getNextSong(state.currentSong.id);
+  if (state.autoplay === false) {
+    pause();
+    showToast('End of queue');
+    return;
+  }
+
+  // Fetch exact YouTube Music Up Next continuation batch when at the end of the queue
+  const excludeIds = Array.from(
+    new Set([
+      ...(state.queue || []).map((s) => s?.id).filter(Boolean),
+      ...(state.recentlyPlayed || []).slice(0, 20),
+    ])
+  );
+  const continuation = await getSongRecommendations(
+    state.currentSong.id,
+    20,
+    excludeIds
+  );
+  if (continuation.length > 0) {
+    rememberSongs(continuation);
+    const tagged = continuation.map((s, idx) => ({
+      ...s,
+      _queueSource: 'autoplay',
+      _queueId: makeQueueId(idx),
+    }));
+    const startIdx = state.queue.length;
+    state.queue = [...state.queue, ...tagged];
+    saveJSON(STORAGE.QUEUE, state.queue);
+    idbSet(STORAGE.QUEUE, state.queue).catch(() => {});
+    state.currentSongIndex = startIdx;
+    await play(state.queue[startIdx], state.queue, true, { fromQueue: true });
+    return;
+  }
+
+  const nextSong = await getNextSong(state.currentSong.id, excludeIds);
   if (!nextSong) {
     refreshPlaybackUI();
     return;
   }
-  state.queue = dedupeSongs([...state.queue, nextSong]);
-  await play(nextSong, state.queue, true);
+  const taggedNext = {
+    ...nextSong,
+    _queueSource: 'autoplay',
+    _queueId: makeQueueId(0),
+  };
+  state.queue = dedupeQueueById([...state.queue, taggedNext]);
+  await play(taggedNext, state.queue, true, { fromQueue: true });
 }
 
 export function previousTrack() {
@@ -295,7 +591,7 @@ export function previousTrack() {
   const prevIndex =
     (state.currentSongIndex - 1 + state.queue.length) % state.queue.length;
   const song = state.queue[prevIndex];
-  play(song, state.queue, state.isPlaying);
+  play(song, state.queue, state.isPlaying, { fromQueue: true });
 }
 
 export function seekTo(seconds) {
@@ -354,8 +650,34 @@ export function toggleFavorite(song) {
 }
 
 export function addToQueue(song) {
-  if (!song) return;
-  state.queue = dedupeSongs([...state.queue, song]);
+  if (!song || !song.id) return;
+  rememberSongs([song]);
+  const curIdx = Math.max(0, state.currentSongIndex || 0);
+  const queue = [...(state.queue || [])];
+
+  // Remove any upcoming duplicate after currentSongIndex so it moves cleanly into the user queue
+  for (let i = queue.length - 1; i > curIdx; i--) {
+    if (queue[i]?.id === song.id) {
+      queue.splice(i, 1);
+    }
+  }
+
+  // Exact YT Music behavior: insert at the end of user/playlist tracks, right BEFORE Autoplay radio
+  let insertAt = queue.length;
+  for (let i = curIdx + 1; i < queue.length; i++) {
+    if (queue[i]?._queueSource === 'autoplay') {
+      insertAt = i;
+      break;
+    }
+  }
+
+  const queuedSong = {
+    ...song,
+    _queueSource: 'user',
+    _queueId: makeQueueId(insertAt),
+  };
+  queue.splice(insertAt, 0, queuedSong);
+  state.queue = queue;
   saveJSON(STORAGE.QUEUE, state.queue);
   idbSet(STORAGE.QUEUE, state.queue).catch(() => {});
   showToast(`Added "${song.title}" to queue`);
@@ -363,13 +685,28 @@ export function addToQueue(song) {
 }
 
 export function playNext(song) {
-  if (!song) return;
-  const currentIdx = state.currentSongIndex;
-  const queue = [...state.queue];
-  const filtered = queue.filter((s) => s.id !== song.id);
-  const insertAt = Math.max(0, currentIdx + 1);
-  filtered.splice(insertAt, 0, song);
-  state.queue = filtered;
+  if (!song || !song.id) return;
+  rememberSongs([song]);
+  let curIdx = Math.max(0, state.currentSongIndex || 0);
+  const queue = [...(state.queue || [])];
+
+  // Remove any duplicate of this song that isn't currently playing (adjusting curIdx if earlier)
+  for (let i = queue.length - 1; i >= 0; i--) {
+    if (i !== curIdx && queue[i]?.id === song.id) {
+      queue.splice(i, 1);
+      if (i < curIdx) curIdx--;
+    }
+  }
+
+  state.currentSongIndex = Math.max(0, Math.min(curIdx, queue.length - 1));
+  const insertAt = queue.length > 0 ? state.currentSongIndex + 1 : 0;
+  const nextSongItem = {
+    ...song,
+    _queueSource: 'user',
+    _queueId: makeQueueId(insertAt),
+  };
+  queue.splice(insertAt, 0, nextSongItem);
+  state.queue = queue;
   saveJSON(STORAGE.QUEUE, state.queue);
   idbSet(STORAGE.QUEUE, state.queue).catch(() => {});
   showToast(`"${song.title}" will play next`);
@@ -658,9 +995,10 @@ export async function playQueueTrack(index) {
   addRecentlyPlayed(playableSong.id, playableSong);
   persistPlayer();
   updateDynamicNowPlayingTheme(playableSong, true);
-  await loadRecommendations();
   renderQueuePanel();
   refreshPlaybackUI();
   renderCurrentRoute();
+  ensureAutoplayQueueTopUp();
+  loadRecommendations();
 }
 

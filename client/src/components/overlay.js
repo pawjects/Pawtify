@@ -35,47 +35,47 @@ export function renderOverlay() {
              </button>
            </header>
            <div class="modal-body" style="display:flex; flex-direction:column; gap:16px;">
-             <div class="source-track-banner" style="display:flex; gap:14px; align-items:center; background:rgba(255,255,255,0.04); padding:12px; border-radius:12px; border:1px solid rgba(255,255,255,0.06);">
-               <img src="${escapeHTML(getOptimizedArtwork(song.coverUrl, 160))}" style="width:64px; height:64px; border-radius:8px; object-fit:cover; flex-shrink:0;" alt="" draggable="false" onerror="this.onerror=null;this.src='/assets/pawtify.png'" />
-               <div style="min-width:0; flex:1;">
-                 <h3 style="font-size:1.05rem; font-weight:700; color:#fff; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin:0 0 4px;">${escapeHTML(song.title)}</h3>
-                 <p style="color:var(--muted); font-size:0.85rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin:0;">${escapeHTML(song.artist || song.uploaderName || 'Unknown')}</p>
+             <div class="source-track-banner">
+               <img src="${escapeHTML(getOptimizedArtwork(song.coverUrl, 160))}" class="source-track-thumb" alt="" draggable="false" onerror="this.onerror=null;this.src='/assets/pawtify.png'" />
+               <div class="source-track-meta">
+                 <h3 class="source-track-title">${escapeHTML(song.title)}</h3>
+                 <p class="source-track-artist">${escapeHTML(song.artist || song.uploaderName || 'Unknown')}</p>
                </div>
              </div>
 
-             <div class="source-metadata-table" style="background:#121212; border-radius:12px; padding:12px 14px; border:1px solid rgba(255,255,255,0.08); display:flex; flex-direction:column; gap:10px;">
-               <div class="source-meta-row" style="display:flex; justify-content:space-between; align-items:center; font-size:0.875rem;">
-                 <span style="color:var(--muted);">Track Name</span>
-                 <span style="color:#fff; font-weight:600; text-align:right; max-width:65%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHTML(song.title)}</span>
+             <div class="source-metadata-table">
+               <div class="source-meta-row">
+                 <span class="source-meta-key">Track Name</span>
+                 <span class="source-meta-val">${escapeHTML(song.title)}</span>
                </div>
-               <div class="source-meta-row" style="display:flex; justify-content:space-between; align-items:center; font-size:0.875rem;">
-                 <span style="color:var(--muted);">Artist / Channel</span>
-                 <span style="color:#fff; font-weight:600; text-align:right; max-width:65%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHTML(song.artist || song.uploaderName || 'Unknown')}</span>
+               <div class="source-meta-row">
+                 <span class="source-meta-key">Artist / Channel</span>
+                 <span class="source-meta-val">${escapeHTML(song.artist || song.uploaderName || 'Unknown')}</span>
                </div>
-               <div class="source-meta-row" style="display:flex; justify-content:space-between; align-items:center; font-size:0.875rem;">
-                 <span style="color:var(--muted);">Duration</span>
-                 <span style="color:#fff; font-weight:600;">${escapeHTML(duration)}</span>
+               <div class="source-meta-row">
+                 <span class="source-meta-key">Duration</span>
+                 <span class="source-meta-val tabular-nums">${escapeHTML(duration)}</span>
                </div>
-               <div class="source-meta-row" style="display:flex; justify-content:space-between; align-items:center; font-size:0.875rem;">
-                 <span style="color:var(--muted);">Upload Date</span>
-                 <span style="color:#fff; font-weight:600;">${escapeHTML(uploadDate)}</span>
+               <div class="source-meta-row">
+                 <span class="source-meta-key">Upload Date</span>
+                 <span class="source-meta-val">${escapeHTML(uploadDate)}</span>
                </div>
-               <div class="source-meta-row" style="display:flex; justify-content:space-between; align-items:center; font-size:0.875rem;">
-                 <span style="color:var(--muted);">Video ID</span>
-                 <div style="display:flex; align-items:center; gap:6px;">
-                   <span class="mono" style="color:var(--green, #1db954); font-family:monospace; font-weight:600;">${escapeHTML(videoId)}</span>
-                   <button class="source-copy-btn" data-action="copy-video-id" data-id="${escapeHTML(videoId)}" type="button" aria-label="Copy Video ID" title="Copy ID" style="background:none; border:none; color:var(--muted); cursor:pointer; padding:2px; display:inline-flex; align-items:center;">
-                     <span class="material-symbols-rounded" style="font-size:1rem;">content_copy</span>
+               <div class="source-meta-row">
+                 <span class="source-meta-key">Video ID</span>
+                 <div class="source-id-wrap">
+                   <span class="mono source-meta-accent">${escapeHTML(videoId)}</span>
+                   <button class="source-copy-btn" data-action="copy-video-id" data-id="${escapeHTML(videoId)}" type="button" aria-label="Copy Video ID" title="Copy ID">
+                     <span class="material-symbols-rounded">content_copy</span>
                    </button>
                  </div>
                </div>
-               <div class="source-meta-row" style="display:flex; justify-content:space-between; align-items:center; font-size:0.875rem;">
-                 <span style="color:var(--muted);">Audio Quality</span>
-                 <span style="color:var(--green, #1db954); font-weight:600;">${escapeHTML(audioQuality)}</span>
+               <div class="source-meta-row">
+                 <span class="source-meta-key">Audio Quality</span>
+                 <span class="source-meta-accent">${escapeHTML(audioQuality)}</span>
                </div>
-               <div class="source-meta-row" style="display:flex; justify-content:space-between; align-items:center; font-size:0.875rem;">
-                 <span style="color:var(--muted);">Stream Source</span>
-                 <span style="color:#fff; font-weight:500;">YouTube Music Direct</span>
+               <div class="source-meta-row">
+                 <span class="source-meta-key">Stream Source</span>
+                 <span class="source-meta-val">YouTube Music Direct</span>
                </div>
              </div>
 
@@ -197,8 +197,8 @@ export function renderOverlay() {
                <img src="/assets/pawtify.png" alt="Pawtify" draggable="false" style="width: 44px; height: 44px; border-radius: 10px; object-fit: cover; flex-shrink: 0; box-shadow: 0 4px 12px rgba(0,0,0,0.4);" />
                <div>
                  <h2 class="modal-title" style="margin: 0; font-size: 1.25rem; font-weight: 800; color: var(--text);">${isEdit ? 'Edit Display Name' : 'Welcome to Pawtify'}</h2>
-                 <span style="font-size: 0.8125rem; color: var(--green); font-weight: 600; display: inline-flex; align-items: center; gap: 5px; margin-top: 2px;">
-                   <span class="material-symbols-rounded" style="font-size: 0.75rem;">auto_awesome</span> Ad-Free &bull; Privacy-First &bull; AMOLED
+                 <span style="font-size: 0.8125rem; color: var(--md-sys-color-primary); font-weight: 600; display: inline-flex; align-items: center; gap: 5px; margin-top: 2px;">
+                   <span class="material-symbols-rounded" style="font-size: 0.9rem;">auto_awesome</span> Ad-Free &bull; Privacy-First &bull; Dynamic Color
                  </span>
                </div>
              </div>
@@ -334,15 +334,37 @@ export function renderOverlay() {
               <div class="you-settings-group">
                 <div class="you-settings-group-title"><span class="material-symbols-rounded">palette</span> Appearance</div>
                 <div class="you-settings-box">
-                  <div class="you-setting-row">
+                  <div class="you-setting-row settings-row-stack">
                     <div class="you-setting-info">
                       <div class="you-setting-label">Theme Mode</div>
-                      <div class="you-setting-desc">AMOLED pitch-black (#000000) locked for optimal OLED efficiency & battery life.</div>
+                      <div class="you-setting-desc">Switch between crisp Light, elevated Dark, and true-black AMOLED.</div>
                     </div>
-                    <div class="settings-badge-locked">
-                      <span class="material-symbols-rounded" style="color:var(--green); font-size:1rem; margin-right:4px;">dark_mode</span>
-                      <span>AMOLED Black</span>
+                    <div class="m3e-segmented-group" role="radiogroup" aria-label="Theme mode">
+                      <button class="m3e-segment-btn ${(state.theme || 'amoled') === 'light' ? 'active' : ''}" data-action="set-theme" data-theme="light" type="button" role="radio" aria-checked="${(state.theme || 'amoled') === 'light'}">
+                        <span class="material-symbols-rounded">light_mode</span>
+                        <span>Light</span>
+                      </button>
+                      <button class="m3e-segment-btn ${(state.theme || 'amoled') === 'dark' ? 'active' : ''}" data-action="set-theme" data-theme="dark" type="button" role="radio" aria-checked="${(state.theme || 'amoled') === 'dark'}">
+                        <span class="material-symbols-rounded">dark_mode</span>
+                        <span>Dark</span>
+                      </button>
+                      <button class="m3e-segment-btn ${(state.theme || 'amoled') === 'amoled' ? 'active' : ''}" data-action="set-theme" data-theme="amoled" type="button" role="radio" aria-checked="${(state.theme || 'amoled') === 'amoled'}">
+                        <span class="material-symbols-rounded">contrast</span>
+                        <span>AMOLED</span>
+                      </button>
                     </div>
+                  </div>
+
+                  <div class="you-setting-divider"></div>
+
+                  <div class="you-setting-row">
+                    <div class="you-setting-info">
+                      <div class="you-setting-label">Dynamic Artwork Color</div>
+                      <div class="you-setting-desc">Adapt tones from active track cover art with Expressive Emerald default.</div>
+                    </div>
+                    <button class="md3-switch ${state.dynamicColor !== false ? 'active' : ''}" data-action="toggle-dynamic-color" type="button" role="switch" aria-checked="${state.dynamicColor !== false ? 'true' : 'false'}" aria-label="Toggle Dynamic Artwork Color">
+                      <span class="md3-switch-thumb"></span>
+                    </button>
                   </div>
 
                   <div class="you-setting-divider"></div>
