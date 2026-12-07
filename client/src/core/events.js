@@ -476,19 +476,11 @@ export function bindGlobalEvents() {
       }
       if (action === 'toggle-video') {
         event.preventDefault();
-        state.videoVisible = !state.videoVisible;
-        actionNode.classList.toggle('active', state.videoVisible);
-        actionNode.setAttribute('aria-checked', state.videoVisible ? 'true' : 'false');
+        state.videoVisible = false;
         const container = document.getElementById('yt-player-container');
         if (container) {
-          if (state.videoVisible) container.classList.add('video-visible');
-          else container.classList.remove('video-visible');
+          container.classList.remove('video-visible', 'visible');
         }
-        refreshPlaybackUI();
-        renderPlayerBar();
-        renderFullscreenPlayer();
-        renderOverlay();
-        if (state.route.name === 'you' || state.route.name === 'settings') renderCurrentRoute();
         return;
       }
       if (action === 'toggle-repeat') {
@@ -707,7 +699,7 @@ export function bindGlobalEvents() {
       if (action === 'refresh-autoplay-queue') {
         event.preventDefault();
         if (state.currentSong) {
-          showToast('Refreshing YouTube Music Up Next...');
+          showToast('Refreshing Up Next...');
           await populateAutoplayQueue(state.currentSong, {
             replaceExistingAutoplay: true,
             forceRefresh: true,
@@ -1307,8 +1299,8 @@ export function bindGlobalEvents() {
         if (state.route.name === 'you' || state.route.name === 'settings') renderCurrentRoute();
         showToast(
           state.autoplay
-            ? 'YouTube Music Autoplay enabled'
-            : 'YouTube Music Autoplay disabled'
+            ? 'Autoplay enabled'
+            : 'Autoplay disabled'
         );
         return;
       }

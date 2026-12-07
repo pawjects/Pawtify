@@ -106,6 +106,11 @@ export function openQueuePanel() {
   pushHistoryLayer('queue');
   renderQueuePanel();
   updatePanelBackdrop();
+  if (state.currentSong && state.autoplay !== false) {
+    import('../components/player.js')
+      .then((m) => m.ensureAutoplayQueueTopUp())
+      .catch(() => {});
+  }
 }
 
 export function closeQueuePanel(syncHistory = true) {

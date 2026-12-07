@@ -8,7 +8,7 @@ import {
   mapServerSong,
 } from './youtube.js';
 import { saveJSON, getOptimizedArtwork } from '../utils/utils.js';
-import { getSongRecommendations } from './apiMapping.js';
+import { getRealtimeRecommendations } from './recommendationEngine.js';
 
 export function getDiscoveryCategories() {
   const categories = [...DISCOVERY_CATEGORIES];
@@ -194,15 +194,7 @@ export async function refreshFeedSilently() {
       }
     }
 
-    if (state.currentSong?.id) {
-      await loadRecommendations();
-      if (state.route?.name === 'home') {
-        const main = document.getElementById('app-main');
-        const prevScroll = main ? main.scrollTop : 0;
-        renderCurrentRoute();
-        if (main && prevScroll > 0) main.scrollTop = prevScroll;
-      }
-    }
+    await loadRecommendations();
   } catch (err) {
     console.warn('[Real-Time Refresh Error]', err);
   } finally {
@@ -228,19 +220,32 @@ export function startFeedPolling() {
   }, 35000);
 }
 
+let recommendationRequestToken = 0;
+
 export async function loadRecommendations() {
-  if (!state.currentSong?.id) {
-    state.recommendedSongs = [];
-    return;
-  }
+  const token = ++recommendationRequestToken;
   try {
-    state.recommendedSongs = await getSongRecommendations(
-      state.currentSong.id,
-      25
-    );
-    rememberSongs(state.recommendedSongs);
+    const recs = await getRealtimeRecommendations({
+      seedSong: state.currentSong || null,
+      limit: 20,
+      excludeIds: state.currentSong?.id ? [state.currentSong.id] : [],
+      mode: 'home',
+    });
+    if (token !== recommendationRequestToken) return;
+    if (Array.isArray(recs) && recs.length > 0) {
+      state.recommendedSongs = recs;
+      rememberSongs(state.recommendedSongs);
+      if (state.route?.name === 'home') {
+        const main = document.getElementById('app-main');
+        const prevScroll = main ? main.scrollTop : 0;
+        renderCurrentRoute();
+        if (main && prevScroll > 0) main.scrollTop = prevScroll;
+      }
+    }
   } catch (error) {
-    state.recommendedSongs = [];
+    if (token === recommendationRequestToken && !state.recommendedSongs?.length) {
+      state.recommendedSongs = [];
+    }
   }
 }
 

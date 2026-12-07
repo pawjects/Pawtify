@@ -16,26 +16,13 @@ export function getGreeting() {
   return `${text}, ${name}`;
 }
 
-function getThemeIcon(mode) {
-  if (mode === 'light') return 'light_mode';
-  if (mode === 'dark') return 'dark_mode';
-  return 'contrast';
-}
-
-function getThemeLabel(mode) {
-  if (mode === 'light') return 'Light';
-  if (mode === 'dark') return 'Dark';
-  return 'AMOLED';
-}
-
 export function renderHomePage() {
   const greeting = getGreeting();
   const rec = Array.isArray(state.recommendedSongs)
-    ? state.recommendedSongs.slice(0, 10)
+    ? state.recommendedSongs.slice(0, 16)
     : [];
   const categories = state.feedCategories || [];
   const heavySong = state.recentlyPlayed?.[0] ? getSongById(state.recentlyPlayed[0]) : null;
-  const themeMode = state.theme || 'amoled';
 
   const topFourCards = [
     {
@@ -154,9 +141,6 @@ export function renderHomePage() {
           </div>
         </div>
         <div class="home-header-actions">
-          <button class="icon-btn m3e-theme-cycle-btn" data-action="cycle-theme" type="button" aria-label="Switch theme (current: ${getThemeLabel(themeMode)})" title="Theme: ${getThemeLabel(themeMode)}">
-            <span class="material-symbols-rounded">${getThemeIcon(themeMode)}</span>
-          </button>
           <button class="icon-btn" data-action="open-settings" type="button" aria-label="Settings" title="Settings">
             <span class="material-symbols-rounded">settings</span>
           </button>

@@ -34,8 +34,14 @@ import {
 } from './playerBar.js';
 import {
   getNextSong,
-  getSongRecommendations,
 } from '../services/apiMapping.js';
+import {
+  getRealtimeRecommendations,
+  recordListenSignal,
+  recordSkipSignal,
+  recordLikeSignal,
+  getRealtimeSkippedIds,
+} from '../services/recommendationEngine.js';
 import { renderFullscreenPlayer } from './fullscreen.js';
 import { updateWavyProgress } from './wavyProgress.js';
 import { renderQueuePanel } from './queuePanel.js';
@@ -121,7 +127,12 @@ export async function populateAutoplayQueue(
 
   try {
     const excludeIds = new Set(
-      (state.queue || []).map((s) => s?.id).filter(Boolean).map(String)
+      [
+        ...(state.queue || []).map((s) => s?.id),
+        ...getRealtimeSkippedIds(),
+      ]
+        .filter(Boolean)
+        .map(String)
     );
     excludeIds.add(String(targetSeed.id));
     if (forceRefresh || !replaceExistingAutoplay) {
@@ -130,11 +141,12 @@ export async function populateAutoplayQueue(
       });
     }
 
-    const radioTracks = await getSongRecommendations(
-      targetSeed.id,
-      25,
-      Array.from(excludeIds)
-    );
+    const radioTracks = await getRealtimeRecommendations({
+      seedSong: targetSeed,
+      limit: 25,
+      excludeIds: Array.from(excludeIds),
+      mode: 'queue',
+    });
 
     if (token !== autoplayRequestToken) return [];
     state.autoplayLoading = false;
@@ -146,7 +158,9 @@ export async function populateAutoplayQueue(
 
     if (radioTracks.length > 0) {
       rememberSongs(radioTracks);
-      state.recommendedSongs = radioTracks;
+      if (!state.recommendedSongs || state.recommendedSongs.length === 0) {
+        state.recommendedSongs = radioTracks;
+      }
 
       const curIdx = Math.max(0, state.currentSongIndex || 0);
       const currentQueue = Array.isArray(state.queue) ? state.queue : [];
@@ -190,7 +204,7 @@ export function ensureAutoplayQueueTopUp() {
   const queue = state.queue || [];
   const curIdx = Math.max(0, state.currentSongIndex || 0);
   const remaining = queue.length - 1 - curIdx;
-  if (remaining < 5) {
+  if (remaining < 8) {
     const seed = queue[queue.length - 1] || state.currentSong;
     populateAutoplayQueue(seed, { replaceExistingAutoplay: false });
   }
@@ -253,6 +267,9 @@ export async function startRadioForSong(song) {
 
 export async function play(song, queue = null, autoplay = true, options = {}) {
   if (!song) return;
+  if (state.currentSong && state.currentSong.id !== song.id) {
+    recordListenSignal(state.currentSong, state.progress, state.duration);
+  }
   let playableSong = song;
   rememberSongs([playableSong]);
   state.currentSong = playableSong;
@@ -337,13 +354,15 @@ export async function play(song, queue = null, autoplay = true, options = {}) {
   refreshPlaybackUI();
   renderCurrentRoute();
 
-  // Populate exact YouTube Music Up Next radio asynchronously without blocking playback/UI
+  // Real-time blended queue & Home recommendations without blocking playback/UI
   if (shouldStartRadio) {
     populateAutoplayQueue(playableSong, { replaceExistingAutoplay: true });
+    loadRecommendations();
   } else if (shouldAppendAutoplay) {
     const tailSeed =
       state.queue[state.queue.length - 1] || playableSong;
     populateAutoplayQueue(tailSeed, { replaceExistingAutoplay: true });
+    loadRecommendations();
   } else if (isFromQueue) {
     ensureAutoplayQueueTopUp();
     loadRecommendations();
@@ -511,6 +530,16 @@ export async function nextTrack() {
     await playSomething();
     return;
   }
+  const skippedSong = state.currentSong;
+  const skippedAt = state.progress || 0;
+  const skippedDur = state.duration || skippedSong.durationSec || 0;
+  const wasEarlySkip = skippedAt > 0.5 && skippedAt < 22 && (skippedDur === 0 || skippedDur > 35);
+  if (wasEarlySkip) {
+    recordSkipSignal(skippedSong, skippedAt, skippedDur);
+  } else {
+    recordListenSignal(skippedSong, skippedAt, skippedDur);
+  }
+
   if (state.shuffleMode && state.queue.length > 1) {
     const remaining = state.queue.filter(
       (_, i) => i !== state.currentSongIndex
@@ -527,6 +556,13 @@ export async function nextTrack() {
   const nextIndex = state.currentSongIndex + 1;
   if (nextIndex < state.queue.length) {
     await play(state.queue[nextIndex], state.queue, true, { fromQueue: true });
+    if (wasEarlySkip && state.autoplay !== false) {
+      // Adapt upcoming autoplay suggestions away from early-skipped vibe in real time
+      populateAutoplayQueue(state.currentSong, {
+        replaceExistingAutoplay: true,
+        forceRefresh: true,
+      });
+    }
     return;
   }
   if (state.repeatMode === 'all' && state.queue.length > 1) {
@@ -539,18 +575,20 @@ export async function nextTrack() {
     return;
   }
 
-  // Fetch exact YouTube Music Up Next continuation batch when at the end of the queue
+  // Real-time continuation batch when reaching the end of the queue
   const excludeIds = Array.from(
     new Set([
       ...(state.queue || []).map((s) => s?.id).filter(Boolean),
       ...(state.recentlyPlayed || []).slice(0, 20),
+      ...getRealtimeSkippedIds(),
     ])
   );
-  const continuation = await getSongRecommendations(
-    state.currentSong.id,
-    20,
-    excludeIds
-  );
+  const continuation = await getRealtimeRecommendations({
+    seedSong: state.currentSong,
+    limit: 20,
+    excludeIds,
+    mode: 'queue',
+  });
   if (continuation.length > 0) {
     rememberSongs(continuation);
     const tagged = continuation.map((s, idx) => ({
@@ -634,12 +672,19 @@ export function toggleFavorite(song) {
   const exists = state.favorites.some((item) => item.id === song.id);
   if (exists) {
     state.favorites = state.favorites.filter((item) => item.id !== song.id);
+    recordLikeSignal(song, false);
     showToast('Removed from favorites');
   } else {
     const songWithTimestamp = { ...song, addedAt: Date.now() };
     state.favorites = dedupeSongs([...state.favorites, songWithTimestamp]);
     rememberSongs([songWithTimestamp]);
+    recordLikeSignal(song, true);
     showToast('Added to favorites');
+    // Refresh recommendations in real time to reflect newly liked track
+    loadRecommendations();
+    if (state.currentSong && state.autoplay !== false) {
+      ensureAutoplayQueueTopUp();
+    }
   }
   saveJSON(STORAGE.FAVORITES, state.favorites);
   idbSet(STORAGE.FAVORITES, state.favorites).catch(() => {});

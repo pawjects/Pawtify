@@ -2532,14 +2532,14 @@ button:active:not(:disabled),
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  padding: max(14px, env(safe-area-inset-top)) 22px max(22px, env(safe-area-inset-bottom));
+  padding: max(12px, env(safe-area-inset-top)) clamp(18px, 5vw, 28px) max(18px, env(safe-area-inset-bottom));
 }
 
 .fs-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  margin-bottom: clamp(4px, 1.2dvh, 12px);
   flex-shrink: 0;
 }
 
@@ -2548,21 +2548,22 @@ button:active:not(:disabled),
   min-height: 0;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 14px;
+  justify-content: space-evenly;
+  gap: clamp(10px, 2dvh, 20px);
 }
 
 .fs-cover-wrap {
-  flex: 1;
-  min-height: 0;
+  flex: 1 1 auto;
+  min-height: 140px;
+  max-height: 44dvh;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 0;
+  padding: clamp(2px, 1dvh, 10px) 0;
 }
 
 .fs-cover {
-  width: min(100%, 360px);
+  width: min(100%, 350px, 41dvh);
   max-height: 100%;
   aspect-ratio: 1 / 1;
   object-fit: cover;
@@ -2582,6 +2583,7 @@ button:active:not(:disabled),
   align-items: center;
   justify-content: space-between;
   gap: 14px;
+  flex-shrink: 0;
 }
 
 .fs-text {
@@ -2635,6 +2637,7 @@ button:active:not(:disabled),
   display: flex;
   flex-direction: column;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .fs-wave-container {
@@ -2676,7 +2679,8 @@ button:active:not(:disabled),
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 4px 0;
+  padding: 2px 0;
+  flex-shrink: 0;
 }
 
 .fs-extra-btn {
@@ -2753,14 +2757,14 @@ button:active:not(:disabled),
   }
 }
 
-/* Connected Segmented Action Bar (Speed | Lyrics | Queue) */
+/* Distinct Outlined Action Pill Row (Speed | Lyrics | Queue) */
 .fs-pills-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-  padding: 4px;
-  border-radius: var(--md-sys-shape-full);
-  background: var(--md-sys-color-surface-container-high);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 0;
+  background: transparent;
+  flex-shrink: 0;
 }
 
 .fs-pill-btn {
@@ -2768,24 +2772,22 @@ button:active:not(:disabled),
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 42px;
-  border: none;
-  border-radius: var(--md-sys-shape-xs);
-  background: transparent;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-full);
+  background: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface-variant);
   font-size: 0.84rem;
   font-weight: 700;
   cursor: pointer;
+  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, transform 180ms var(--m3e-spring);
 }
 
-.fs-pill-btn:first-child {
-  border-top-left-radius: var(--md-sys-shape-full);
-  border-bottom-left-radius: var(--md-sys-shape-full);
-}
-
-.fs-pill-btn:last-child {
-  border-top-right-radius: var(--md-sys-shape-full);
-  border-bottom-right-radius: var(--md-sys-shape-full);
+.fs-pill-btn:hover {
+  background: var(--md-sys-color-surface-container-highest);
+  border-color: var(--md-sys-color-outline);
+  color: var(--md-sys-color-on-surface);
 }
 
 .fs-pill-btn .material-symbols-rounded {
@@ -2795,7 +2797,48 @@ button:active:not(:disabled),
 .fs-pill-btn.active {
   background: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-primary-container);
-  border-radius: var(--md-sys-shape-full);
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 45%, var(--md-sys-color-outline-variant));
+}
+
+@media (max-height: 700px) {
+  .fs-content {
+    padding: max(8px, env(safe-area-inset-top)) clamp(16px, 4.5vw, 24px) max(12px, env(safe-area-inset-bottom));
+  }
+
+  .fs-body {
+    gap: 8px;
+  }
+
+  .fs-cover-wrap {
+    min-height: 120px;
+    max-height: 36dvh;
+    padding: 2px 0;
+  }
+
+  .fs-cover {
+    width: min(100%, 260px, 34dvh);
+  }
+
+  .fs-play-btn-accent {
+    width: 66px;
+    height: 66px;
+  }
+
+  .fs-nav-circle-btn {
+    width: 48px;
+    height: 48px;
+  }
+
+  .fs-pill-btn {
+    min-height: 40px;
+  }
+}
+
+@media (min-height: 860px) {
+  .fs-body {
+    justify-content: center;
+    gap: clamp(18px, 2.6dvh, 26px);
+  }
 }
 
 /* Full-Screen Integrated Lyrics View */
@@ -2806,6 +2849,7 @@ button:active:not(:disabled),
   padding: 10px 12px;
   border-radius: var(--md-sys-shape-lg);
   background: var(--md-sys-color-surface-container);
+  flex-shrink: 0;
 }
 
 .fs-lyrics-mini-thumb {
@@ -3979,6 +4023,21 @@ button:active:not(:disabled),
   gap: 8px;
 }
 
+.settings-library-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+
+.settings-library-actions .btn {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 14px;
+  justify-content: center;
+  white-space: nowrap;
+}
+
 /* ============ 21. OVERLAYS & MODALS ============ */
 .overlay {
   position: fixed;
@@ -4230,29 +4289,17 @@ button:active:not(:disabled),
   font-weight: 700;
 }
 
-/* ============ 22. FLOATING VIDEO WINDOW & TOAST SNACKBAR ============ */
+/* ============ 22. HIDDEN BACKGROUND VIDEO ENGINE & TOAST SNACKBAR ============ */
 .yt-player-container {
   position: fixed;
-  right: 18px;
-  bottom: calc(var(--player-height) + 18px);
-  width: 320px;
-  aspect-ratio: 16 / 9;
-  border-radius: var(--md-sys-shape-lg);
+  left: -9999px;
+  bottom: 0;
+  width: 200px;
+  height: 200px;
   overflow: hidden;
-  background: #000000;
-  box-shadow: var(--elevation-3);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  z-index: 140;
   opacity: 0;
   pointer-events: none;
-  transform: translateY(16px) scale(0.95);
-  transition: opacity 220ms ease, transform 280ms var(--m3e-spring);
-}
-
-.yt-player-container.visible {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(0) scale(1);
+  z-index: -1;
 }
 
 .yt-player-header {
@@ -4730,12 +4777,6 @@ button:active:not(:disabled),
 
   .toast {
     bottom: calc(var(--mobile-nav-height) + var(--mini-player-height) + env(safe-area-inset-bottom) + 18px);
-  }
-
-  .yt-player-container {
-    right: 12px;
-    bottom: calc(var(--mobile-nav-height) + var(--mini-player-height) + env(safe-area-inset-bottom) + 16px);
-    width: min(260px, calc(100vw - 24px));
   }
 
   .settings-flat-row {

@@ -10,21 +10,42 @@ export async function openSongDetails() {
   renderOverlay();
 }
 
+async function triggerNativeShare({ title, text, url }) {
+  if (typeof window !== 'undefined' && window.AndroidBridge) {
+    try {
+      if (typeof window.AndroidBridge.shareContent === 'function') {
+        if (window.AndroidBridge.shareContent(title || '', text || '', url || '')) {
+          return true;
+        }
+      } else if (typeof window.AndroidBridge.share === 'function') {
+        if (window.AndroidBridge.share(title || '', text || '', url || '')) {
+          return true;
+        }
+      }
+    } catch (err) {
+      console.warn('Android ShareSheet bridge failed:', err);
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    await navigator.share({ title, text, url });
+    return true;
+  }
+
+  return false;
+}
+
 export async function shareSpecificSong(songId) {
   const song = getSongById(songId) || (state.currentSong?.id === songId ? state.currentSong : null);
   if (!song) return;
   const shareText = `${song.title} by ${song.artist} on Pawtify`;
   const shareUrl = `${window.location.origin}/song/${encodeURIComponent(song.id)}`;
   try {
-    if (navigator.share) {
-      await navigator.share({
-        title: song.title,
-        text: shareText,
-        url: shareUrl,
-      });
+    if (await triggerNativeShare({ title: song.title, text: shareText, url: shareUrl })) {
       return;
     }
   } catch (error) {
+    if (error && error.name === 'AbortError') return;
     console.warn('Native share failed:', error);
   }
   try {
@@ -47,15 +68,11 @@ export async function sharePlaylist(playlistId) {
   const shareText = `Listen to ${playlist.name} on Pawtify`;
   const shareUrl = `${window.location.origin}/playlist/${encodeURIComponent(playlist.id)}`;
   try {
-    if (navigator.share) {
-      await navigator.share({
-        title: playlist.name,
-        text: shareText,
-        url: shareUrl,
-      });
+    if (await triggerNativeShare({ title: playlist.name, text: shareText, url: shareUrl })) {
       return;
     }
   } catch (error) {
+    if (error && error.name === 'AbortError') return;
     console.warn('Native share failed:', error);
   }
   try {
@@ -72,15 +89,11 @@ export async function shareCurrentSong() {
   const shareText = `${song.title} by ${song.artist} on Pawtify`;
   const shareUrl = `${window.location.origin}/song/${encodeURIComponent(song.id)}`;
   try {
-    if (navigator.share) {
-      await navigator.share({
-        title: song.title,
-        text: shareText,
-        url: shareUrl,
-      });
+    if (await triggerNativeShare({ title: song.title, text: shareText, url: shareUrl })) {
       return;
     }
   } catch (error) {
+    if (error && error.name === 'AbortError') return;
     console.warn('Native share failed:', error);
   }
   try {

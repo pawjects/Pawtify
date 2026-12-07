@@ -271,7 +271,16 @@ export function updateMediaSession(song) {
       return;
     }
 
-    const rawCover = song.coverUrl || song.thumbnail || '/assets/pawtify.png';
+    const ytThumbFallback =
+      song.id && /^[a-zA-Z0-9_-]{11}$/.test(String(song.id).trim())
+        ? `https://i.ytimg.com/vi/${String(song.id).trim()}/hqdefault.jpg`
+        : '';
+    const rawCandidate = song.coverUrl || song.thumbnail || '';
+    const isDummy =
+      !rawCandidate ||
+      rawCandidate.includes('/assets/pawtify.png') ||
+      rawCandidate.includes('/assets/icon-');
+    const rawCover = !isDummy ? rawCandidate : ytThumbFallback || '/assets/pawtify.png';
     const artwork512 = getOptimizedArtwork(rawCover, 512);
     const artwork256 = getOptimizedArtwork(rawCover, 256);
     const artwork192 = getOptimizedArtwork(rawCover, 192);

@@ -366,18 +366,6 @@ export function renderOverlay() {
                       <span class="md3-switch-thumb"></span>
                     </button>
                   </div>
-
-                  <div class="you-setting-divider"></div>
-
-                  <div class="you-setting-row">
-                    <div class="you-setting-info">
-                      <div class="you-setting-label">Floating Video Player</div>
-                      <div class="you-setting-desc">Show video feed window while music is streaming.</div>
-                    </div>
-                    <button class="md3-switch ${state.videoVisible ? 'active' : ''}" data-action="toggle-video" type="button" role="switch" aria-checked="${state.videoVisible ? 'true' : 'false'}" aria-label="Toggle Video Player">
-                      <span class="md3-switch-thumb"></span>
-                    </button>
-                  </div>
                 </div>
               </div>
             `
@@ -538,17 +526,19 @@ export function renderOverlay() {
 
                   <div class="you-setting-divider"></div>
 
-                  <div class="you-setting-row">
+                  <div class="you-setting-row settings-row-stack">
                     <div class="you-setting-info">
                       <div class="you-setting-label">Library Backup (JSON)</div>
-                      <div class="you-setting-desc">Export or import playlists and favorites to keep them safe.</div>
+                      <div class="you-setting-desc">Import saved playlists or export your library to keep it safe.</div>
                     </div>
-                    <div style="display:flex; gap:8px;">
-                      <button class="btn btn-soft you-setting-btn" data-action="export-library" type="button">
-                        <span class="material-symbols-rounded">upload</span> Export
-                      </button>
+                    <div class="settings-library-actions">
                       <button class="btn btn-soft you-setting-btn" data-action="import-library" type="button">
-                        <span class="material-symbols-rounded">download</span> Import
+                        <span class="material-symbols-rounded">download</span>
+                        <span>Import Library</span>
+                      </button>
+                      <button class="btn btn-soft you-setting-btn" data-action="export-library" type="button">
+                        <span class="material-symbols-rounded">upload</span>
+                        <span>Export Library</span>
                       </button>
                     </div>
                   </div>
