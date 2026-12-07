@@ -108,7 +108,6 @@ export function renderQueuePanel() {
   const queue = state.queue || [];
   const currentIdx =
     typeof state.currentSongIndex === 'number' ? state.currentSongIndex : 0;
-  const autoplayOn = state.autoplay !== false;
 
   // Split queue into primary (history + now playing + user/playlist tracks) vs YouTube Music Autoplay tracks
   let autoplayStartIdx = -1;
@@ -127,36 +126,6 @@ export function renderQueuePanel() {
   const contextLabel = state.queueContext
     ? `Playing from ${state.queueContext}`
     : `${queue.length} track${queue.length === 1 ? '' : 's'}`;
-
-  const autoplayDividerHTML =
-    queue.length > 0
-      ? `
-      <div class="queue-autoplay-divider">
-        <div class="queue-autoplay-header">
-          <div class="queue-autoplay-text">
-            <span class="queue-autoplay-title">Autoplay</span>
-            <span class="queue-autoplay-sub">${
-              autoplayOn
-                ? 'Similar songs from YouTube Music'
-                : 'Add similar songs when your queue ends'
-            }</span>
-          </div>
-          <div class="queue-autoplay-controls">
-            ${
-              autoplayOn
-                ? `<button class="queue-refresh-btn" data-action="refresh-autoplay-queue" type="button" aria-label="Refresh Up Next radio" title="Refresh Up Next radio">
-                    <span class="material-symbols-rounded">refresh</span>
-                  </button>`
-                : ''
-            }
-            <button class="md3-switch ${autoplayOn ? 'active' : ''}" data-action="toggle-autoplay" type="button" role="switch" aria-checked="${autoplayOn}" aria-label="Toggle YouTube Music Autoplay">
-              <span class="md3-switch-thumb"></span>
-            </button>
-          </div>
-        </div>
-      </div>
-    `
-      : '';
 
   const autoplayLoadingHTML =
     state.autoplayLoading && autoplayItems.length === 0
@@ -191,13 +160,6 @@ export function renderQueuePanel() {
            <span class="material-symbols-rounded">shuffle</span>
            <span>Shuffle</span>
          </button>
-         ${
-           queue.length > 1
-             ? `<button class="queue-clear-btn" data-action="clear-queue" type="button" aria-label="Clear queue" title="Clear upcoming queue">
-                  <span class="material-symbols-rounded">clear_all</span>
-                </button>`
-             : ''
-         }
          <button class="queue-close-btn" data-action="close-queue" type="button" aria-label="Close queue">
            <span class="material-symbols-rounded">close</span>
          </button>
@@ -205,13 +167,12 @@ export function renderQueuePanel() {
      </div>
 
      <div class="queue-list" id="queue-list-container">
-       ${!queue.length ? '<div class="empty-state"><span class="material-symbols-rounded">queue_music</span><h2>Queue is empty</h2><p>Play a song or video to start a YouTube Music radio queue.</p></div>' : ''}
+       ${!queue.length ? '<div class="empty-state"><span class="material-symbols-rounded">queue_music</span><h2>Queue is empty</h2><p>Play a song or video to build your queue.</p></div>' : ''}
 
        <div class="queue-vertical-list" id="queue-reorderable-list">
          ${primaryItems
            .map((s, idx) => renderQueueRow(s, idx, idx === currentIdx))
            .join('')}
-         ${autoplayDividerHTML}
          ${autoplayLoadingHTML}
          ${autoplayItems
            .map((s, offset) => {

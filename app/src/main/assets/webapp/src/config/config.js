@@ -10,7 +10,7 @@ import {
   seedCatalog,
   restoreCurrentSongIndex,
 } from '../core/details.js';
-import { nextTrack } from '../components/player.js';
+import { nextTrack, ensureAutoplayQueueTopUp } from '../components/player.js';
 import { loadJSON, saveJSON } from '../utils/utils.js';
 import { idbGet } from '../utils/idb.js';
 import {
@@ -223,7 +223,7 @@ Object.assign(state, {
   dynamicColor: loadJSON(STORAGE.DYNAMIC_COLOR, true) !== false,
   repeatMode: loadJSON(STORAGE.REPEAT, 'none'),
   shuffleMode: loadJSON(STORAGE.SHUFFLE, false),
-  autoplay: loadJSON(STORAGE.AUTOPLAY, true),
+  autoplay: true,
   audioQuality: loadJSON(STORAGE.AUDIO_QUALITY, 'high'),
   searchQuery: loadJSON(STORAGE.SEARCH_QUERY, ''),
   searchSuggestions: [],
@@ -430,8 +430,9 @@ export async function initApp() {
 
   loadTrendingSongs()
     .then(() => {
+      loadRecommendations();
       if (state.currentSong) {
-        loadRecommendations();
+        ensureAutoplayQueueTopUp();
       }
     })
     .catch((err) => {

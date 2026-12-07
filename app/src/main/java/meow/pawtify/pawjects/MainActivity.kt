@@ -184,17 +184,56 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        val appLinkData = intent?.data
-        if (appLinkData != null && "https".equals(appLinkData.scheme, ignoreCase = true)
-            && TRUSTED_HOST.equals(appLinkData.host, ignoreCase = true)
-        ) {
-            webView.loadUrl(appLinkData.toString())
-        } else {
-            val defaultUrl = runCatching { getString(R.string.target_web_url) }.getOrDefault(TARGET_WEB_URL)
-            if (webView.url.isNullOrEmpty()) {
-                webView.loadUrl(defaultUrl)
-            }
+        val hotlinkUrl = resolveHotlinkUrl(intent)
+        if (hotlinkUrl != null) {
+            webView.loadUrl(hotlinkUrl)
+            return
         }
+
+        val defaultUrl = runCatching { getString(R.string.target_web_url) }.getOrDefault(TARGET_WEB_URL)
+        if (webView.url.isNullOrEmpty()) {
+            webView.loadUrl(defaultUrl)
+        }
+    }
+
+    /**
+     * Resolves incoming hotlinks (`https://pawtify-meow.vercel.app/...`, `http://pawtify-meow.vercel.app/...`,
+     * or `pawtify://...`) into a safe canonical HTTPS URL for the WebView.
+     */
+    private fun resolveHotlinkUrl(intent: Intent?): String? {
+        val uri = intent?.data ?: return null
+        return normalizePawtifyHotlink(uri)
+    }
+
+    private fun normalizePawtifyHotlink(uri: Uri): String? {
+        val scheme = uri.scheme?.lowercase() ?: return null
+        val host = uri.host?.lowercase().orEmpty()
+
+        if ((scheme == "https" || scheme == "http") && host == TRUSTED_HOST) {
+            return uri.buildUpon().scheme("https").build().toString()
+        }
+
+        if (scheme == "pawtify") {
+            val builder = Uri.Builder()
+                .scheme("https")
+                .authority(TRUSTED_HOST)
+            val combinedPath = buildString {
+                if (host.isNotEmpty() && host != TRUSTED_HOST) {
+                    append('/').append(host)
+                }
+                val rawPath = uri.encodedPath.orEmpty()
+                if (rawPath.isNotEmpty()) {
+                    if (!rawPath.startsWith("/")) append('/')
+                    append(rawPath)
+                }
+            }.ifEmpty { "/" }
+            builder.encodedPath(combinedPath)
+            uri.encodedQuery?.let { builder.encodedQuery(it) }
+            uri.encodedFragment?.let { builder.encodedFragment(it) }
+            return builder.build().toString()
+        }
+
+        return null
     }
 
     /**
@@ -245,6 +284,39 @@ class MainActivity : AppCompatActivity() {
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val uri = request?.url ?: return false
+                val scheme = uri.scheme?.lowercase().orEmpty()
+
+                // Normalize http://pawtify-meow.vercel.app or pawtify:// hotlinks inside this WebView
+                if ((scheme == "http" && TRUSTED_HOST.equals(uri.host, ignoreCase = true)) || scheme == "pawtify") {
+                    val normalized = normalizePawtifyHotlink(uri)
+                    if (normalized != null) {
+                        view?.loadUrl(normalized)
+                        return true
+                    }
+                }
+
+                // Handle Android intent:// URIs safely without ERR_UNKNOWN_URL_SCHEME
+                if (scheme == "intent") {
+                    runCatching {
+                        val parsed = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+                        val targetUri = parsed.data
+                        val hotlink = targetUri?.let { normalizePawtifyHotlink(it) }
+                        if (hotlink != null) {
+                            view?.loadUrl(hotlink)
+                            return true
+                        }
+                        val fallbackUrl = parsed.getStringExtra("browser_fallback_url")
+                        if (!fallbackUrl.isNullOrBlank()) {
+                            val fallbackHotlink = normalizePawtifyHotlink(Uri.parse(fallbackUrl))
+                            view?.loadUrl(fallbackHotlink ?: fallbackUrl)
+                            return true
+                        }
+                        startActivity(parsed)
+                    }
+                    return true
+                }
+
                 return false
             }
 
@@ -451,37 +523,169 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 // -----------------------------------------------------------------
-                // 2. Full MediaMetadata & navigator.mediaSession Polyfill / Bridge
+                // 2. Native Android ShareSheet Polyfill (`navigator.share` / `canShare`)
+                // -----------------------------------------------------------------
+                if (typeof navigator !== 'undefined' && typeof window.AndroidBridge.shareContent === 'function') {
+                    var androidNativeShare = function(shareData) {
+                        return new Promise(function(resolve, reject) {
+                            if (!shareData || typeof shareData !== 'object') {
+                                reject(new TypeError('Share data must be an object'));
+                                return;
+                            }
+                            var title = shareData.title != null ? String(shareData.title) : '';
+                            var text = shareData.text != null ? String(shareData.text) : '';
+                            var url = shareData.url != null ? resolveAbsoluteUrl(String(shareData.url)) : '';
+                            if (!title && !text && !url) {
+                                reject(new TypeError('No shareable content provided'));
+                                return;
+                            }
+                            try {
+                                var launched = window.AndroidBridge.shareContent(title, text, url);
+                                if (launched) {
+                                    resolve();
+                                } else {
+                                    reject(new Error('Android ShareSheet unavailable'));
+                                }
+                            } catch (err) {
+                                reject(err);
+                            }
+                        });
+                    };
+
+                    var androidNativeCanShare = function(shareData) {
+                        if (!shareData) return true;
+                        if (typeof shareData !== 'object') return false;
+                        return !!(shareData.title || shareData.text || shareData.url);
+                    };
+
+                    try {
+                        Object.defineProperty(navigator, 'share', {
+                            value: androidNativeShare,
+                            configurable: true,
+                            writable: true
+                        });
+                        Object.defineProperty(navigator, 'canShare', {
+                            value: androidNativeCanShare,
+                            configurable: true,
+                            writable: true
+                        });
+                    } catch (e) {
+                        try {
+                            navigator.share = androidNativeShare;
+                            navigator.canShare = androidNativeCanShare;
+                        } catch (err) {}
+                    }
+                }
+
+                // -----------------------------------------------------------------
+                // 3. Full MediaMetadata & navigator.mediaSession Polyfill / Bridge
                 // -----------------------------------------------------------------
                 var mediaHandlers = Object.create(null);
 
+                function isDummyLogoUrl(url) {
+                    if (!url || typeof url !== 'string') return true;
+                    var lower = url.toLowerCase();
+                    return (
+                        lower.indexOf('/assets/pawtify.png') !== -1 ||
+                        lower.indexOf('/assets/icon-') !== -1 ||
+                        lower.indexOf('apple-touch-icon') !== -1 ||
+                        lower.indexOf('favicon.ico') !== -1
+                    );
+                }
+
+                function buildYouTubeFallbackThumb(songId) {
+                    if (!songId || typeof songId !== 'string') return '';
+                    var clean = songId.trim();
+                    if (/^[a-zA-Z0-9_-]{11}$/.test(clean)) {
+                        return 'https://i.ytimg.com/vi/' + clean + '/hqdefault.jpg';
+                    }
+                    return '';
+                }
+
+                function findTrackArtworkFromStateOrDom() {
+                    try {
+                        var song = window.pawtifyState && window.pawtifyState.currentSong;
+                        if (song) {
+                            var candidate = song.coverUrl || song.thumbnail || '';
+                            if (candidate) {
+                                var abs = resolveAbsoluteUrl(candidate);
+                                if (abs && !isDummyLogoUrl(abs)) return abs;
+                            }
+                            var ytFallback = buildYouTubeFallbackThumb(song.id);
+                            if (ytFallback) return ytFallback;
+                        }
+                    } catch (e) {}
+
+                    try {
+                        var imgs = document.querySelectorAll('.fs-cover, .mini-player-cover, .player-bar-cover');
+                        for (var i = 0; i < imgs.length; i++) {
+                            var src = imgs[i] && (imgs[i].currentSrc || imgs[i].src);
+                            if (src) {
+                                var absImg = resolveAbsoluteUrl(src);
+                                if (absImg && !isDummyLogoUrl(absImg)) return absImg;
+                            }
+                        }
+                    } catch (e) {}
+
+                    return '';
+                }
+
                 function pickBestArtwork(artworkList) {
-                    if (!Array.isArray(artworkList) || artworkList.length === 0) return '';
-                    var best = artworkList[artworkList.length - 1];
-                    return best && best.src ? resolveAbsoluteUrl(best.src) : '';
+                    var bestReal = '';
+                    var fallbackAny = '';
+                    if (Array.isArray(artworkList) && artworkList.length > 0) {
+                        for (var i = artworkList.length - 1; i >= 0; i--) {
+                            var entry = artworkList[i];
+                            if (entry && entry.src) {
+                                var resolved = resolveAbsoluteUrl(entry.src);
+                                if (!fallbackAny) fallbackAny = resolved;
+                                if (resolved && !isDummyLogoUrl(resolved)) {
+                                    bestReal = resolved;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (bestReal) return bestReal;
+                    var stateOrDomArt = findTrackArtworkFromStateOrDom();
+                    return stateOrDomArt || fallbackAny || '';
                 }
 
                 function pushMetadataToAndroid(value) {
                     if (!value) return;
                     try {
+                        var artUrl = pickBestArtwork(value.artwork);
                         window.AndroidBridge.onMediaSessionMetadata(
                             String(value.title || ''),
                             String(value.artist || ''),
                             String(value.album || ''),
-                            pickBestArtwork(value.artwork)
+                            artUrl
                         );
                     } catch (e) {}
                 }
 
-                // Read currently displayed track metadata from Pawtify's player DOM if needed
+                // Read currently playing track metadata & real thumbnail from Pawtify state or DOM
                 window.__pawtifySyncTrackFromDom = function() {
                     try {
-                        var titleEl = document.querySelector('.mini-player-title, .player-bar-title, .fs-title');
-                        var artistEl = document.querySelector('.mini-player-artist, .player-bar-artist, .fs-artist');
-                        var coverEl = document.querySelector('.mini-player-cover, .player-bar-cover, .fs-cover');
+                        var song = window.pawtifyState && window.pawtifyState.currentSong;
+                        if (song && song.title) {
+                            var art = findTrackArtworkFromStateOrDom();
+                            window.AndroidBridge.onMediaSessionMetadata(
+                                String(song.title || ''),
+                                String(song.artist || 'Pawtify'),
+                                String(song.album || ''),
+                                art
+                            );
+                            return true;
+                        }
+                    } catch (e) {}
+
+                    try {
+                        var titleEl = document.querySelector('.fs-title, .mini-player-title, .player-bar-title');
+                        var artistEl = document.querySelector('.fs-artist, .mini-player-artist, .player-bar-artist');
                         var title = titleEl ? (titleEl.textContent || '').trim() : '';
                         var artist = artistEl ? (artistEl.textContent || '').trim() : '';
-                        var cover = coverEl && coverEl.src ? resolveAbsoluteUrl(coverEl.src) : '';
+                        var cover = findTrackArtworkFromStateOrDom();
                         if (title && title !== 'Not Playing') {
                             window.AndroidBridge.onMediaSessionMetadata(title, artist || 'Pawtify', '', cover);
                             return true;
@@ -784,6 +988,34 @@ class MainActivity : AppCompatActivity() {
             }
         }
         runCatching { startActivity(intent) }
+    }
+
+    /**
+     * Launches the native Android ShareSheet (`Intent.ACTION_SEND` chooser) when requested
+     * by the WebView (`navigator.share` polyfill or `AndroidBridge.shareContent`).
+     */
+    fun openAndroidShareSheet(title: String, text: String, url: String) {
+        val shareBody = when {
+            text.isNotEmpty() && url.isNotEmpty() -> {
+                if (text.contains(url)) text else "$text\n$url"
+            }
+            url.isNotEmpty() -> url
+            text.isNotEmpty() -> text
+            else -> title
+        }
+        if (shareBody.isEmpty()) return
+
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, shareBody)
+            if (title.isNotEmpty()) {
+                putExtra(Intent.EXTRA_SUBJECT, title)
+                putExtra(Intent.EXTRA_TITLE, title)
+            }
+        }
+        val chooserTitle = title.ifEmpty { getString(R.string.app_name) }
+        val chooser = Intent.createChooser(sendIntent, chooserTitle)
+        runCatching { startActivity(chooser) }
     }
 
     fun onWebMediaMetadata(

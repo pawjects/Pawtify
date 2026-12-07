@@ -165,6 +165,38 @@ class WebAppInterface(
     }
 
     /**
+     * Opens the native Android ShareSheet with the provided title, text, and/or URL.
+     * Backed by the WebView's `navigator.share(...)` polyfill and direct JS calls.
+     */
+    @JavascriptInterface
+    fun shareContent(title: String?, text: String?, url: String?): Boolean {
+        val cleanTitle = title?.trim().orEmpty()
+        val cleanText = text?.trim().orEmpty()
+        val cleanUrl = url?.trim().orEmpty()
+        if (cleanTitle.isEmpty() && cleanText.isEmpty() && cleanUrl.isEmpty()) {
+            return false
+        }
+        mainHandler.post {
+            activity.openAndroidShareSheet(cleanTitle, cleanText, cleanUrl)
+        }
+        return true
+    }
+
+    /**
+     * Convenience alias for invoking the native Android ShareSheet.
+     */
+    @JavascriptInterface
+    fun share(title: String?, text: String?, url: String?): Boolean {
+        return shareContent(title, text, url)
+    }
+
+    /**
+     * Indicates that native Android ShareSheet sharing is supported by this container.
+     */
+    @JavascriptInterface
+    fun canShare(): Boolean = true
+
+    /**
      * Check if currently running inside the Android wrapper.
      */
     @JavascriptInterface

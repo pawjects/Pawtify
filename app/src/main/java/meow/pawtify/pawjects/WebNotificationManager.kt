@@ -13,6 +13,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Base64
+import android.util.LruCache
+import android.webkit.CookieManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.net.HttpURLConnection
@@ -46,14 +49,19 @@ class WebNotificationManager(
         private const val LEGACY_WEB_CHANNEL_ID = "pawtify_web_notifications"
         private const val BASE_WEB_NOTIFICATION_ID = 4000
 
-        private const val IMAGE_CONNECT_TIMEOUT_MS = 5000
-        private const val IMAGE_READ_TIMEOUT_MS = 5000
+        private const val IMAGE_CONNECT_TIMEOUT_MS = 10_000
+        private const val IMAGE_READ_TIMEOUT_MS = 12_000
+        private const val MAX_IMAGE_REDIRECTS = 5
+        private const val BROWSER_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val imageExecutor = Executors.newSingleThreadExecutor()
+    private val imageExecutor = Executors.newFixedThreadPool(2)
     private val notificationManager = context.getSystemService(NotificationManager::class.java)
     private val nextWebNotificationId = AtomicInteger(BASE_WEB_NOTIFICATION_ID)
+    private val artworkRequestSeq = AtomicInteger(0)
+    private val artworkCache = object : LruCache<String, Bitmap>(24) {}
 
     private var isReleased = false
 
@@ -63,6 +71,8 @@ class WebNotificationManager(
     private var currentAlbum: String = ""
     private var currentArtworkUrl: String = ""
     private var currentArtworkBitmap: Bitmap? = null
+    private var currentArtworkLoadFailed: Boolean = false
+    private var inFlightArtworkUrl: String = ""
     private var currentPlaybackState: String = "none" // "playing", "paused", "none"
     private var durationMs: Long = -1L
     private var positionMs: Long = 0L
@@ -141,9 +151,9 @@ class WebNotificationManager(
             nextWebNotificationId.incrementAndGet()
         }
 
-        val resolvedIconUrl = sanitizeHttpUrl(iconUrl)
+        val resolvedIconUrl = sanitizeArtworkUrl(iconUrl)
         if (resolvedIconUrl != null) {
-            loadBitmapAsync(resolvedIconUrl, maxDimension = 256) { bitmap ->
+            loadBitmapAsync(resolvedIconUrl, maxDimension = 256, cropSquare = false) { bitmap ->
                 if (!isReleased && hasNotificationPermission()) {
                     notifyWebBuilder(notificationId, cleanTitle, cleanBody, cleanTag, bitmap, ongoing)
                 }
@@ -227,25 +237,61 @@ class WebNotificationManager(
         val nextTitle = title?.trim().orEmpty()
         val nextArtist = artist?.trim().orEmpty()
         val nextAlbum = album?.trim().orEmpty()
-        val nextArtworkUrl = sanitizeHttpUrl(artworkUrl).orEmpty()
+        val sanitizedUrl = sanitizeArtworkUrl(artworkUrl).orEmpty()
+        val isTrackChanged = nextTitle.isNotEmpty() && nextTitle != currentTitle
 
         if (nextTitle.isNotEmpty()) currentTitle = nextTitle
         if (nextArtist.isNotEmpty()) currentArtist = nextArtist
         if (nextAlbum.isNotEmpty()) currentAlbum = nextAlbum
 
-        val artworkChanged = nextArtworkUrl.isNotEmpty() && nextArtworkUrl != currentArtworkUrl
-        if (artworkChanged) {
-            currentArtworkUrl = nextArtworkUrl
-            currentArtworkBitmap = null
-            loadBitmapAsync(nextArtworkUrl, maxDimension = 512) { bitmap ->
-                if (!isReleased && currentArtworkUrl == nextArtworkUrl) {
-                    currentArtworkBitmap = bitmap
-                    publishSnapshotToBridge()
-                    if (isMediaNotificationVisible || currentPlaybackState == "playing") {
-                        refreshMediaNotificationIfActive()
+        // Avoid replacing a real track thumbnail with the dummy Pawtify app logo URL
+        val candidateUrl = when {
+            sanitizedUrl.isNotEmpty() && !isDummyLogoUrl(sanitizedUrl) -> sanitizedUrl
+            isTrackChanged -> ""
+            else -> currentArtworkUrl
+        }
+
+        if (candidateUrl.isNotEmpty()) {
+            val cached = artworkCache.get(candidateUrl)
+            if (cached != null && !cached.isRecycled) {
+                currentArtworkUrl = candidateUrl
+                currentArtworkBitmap = cached
+                currentArtworkLoadFailed = false
+                inFlightArtworkUrl = ""
+            } else {
+                val needsFetch = candidateUrl != currentArtworkUrl ||
+                    (currentArtworkBitmap == null && inFlightArtworkUrl != candidateUrl)
+                if (needsFetch) {
+                    currentArtworkUrl = candidateUrl
+                    currentArtworkBitmap = null
+                    currentArtworkLoadFailed = false
+                    inFlightArtworkUrl = candidateUrl
+                    val requestSeq = artworkRequestSeq.incrementAndGet()
+                    loadBitmapAsync(candidateUrl, maxDimension = 512, cropSquare = true) { bitmap ->
+                        if (isReleased || artworkRequestSeq.get() != requestSeq || currentArtworkUrl != candidateUrl) {
+                            return@loadBitmapAsync
+                        }
+                        inFlightArtworkUrl = ""
+                        if (bitmap != null) {
+                            artworkCache.put(candidateUrl, bitmap)
+                            currentArtworkBitmap = bitmap
+                            currentArtworkLoadFailed = false
+                        } else {
+                            currentArtworkBitmap = null
+                            currentArtworkLoadFailed = true
+                        }
+                        publishSnapshotToBridge()
+                        if (isMediaNotificationVisible || currentPlaybackState == "playing") {
+                            refreshMediaNotificationIfActive()
+                        }
                     }
                 }
             }
+        } else if (isTrackChanged) {
+            currentArtworkUrl = ""
+            currentArtworkBitmap = null
+            currentArtworkLoadFailed = true
+            inFlightArtworkUrl = ""
         }
 
         publishSnapshotToBridge()
@@ -274,7 +320,7 @@ class WebNotificationManager(
             }
             "playing" -> {
                 userDismissedWhilePaused = false
-                if (currentTitle.isEmpty() && currentArtist.isEmpty()) {
+                if ((currentTitle.isEmpty() && currentArtist.isEmpty()) || currentArtworkUrl.isEmpty()) {
                     onRequestTrackMetadataFromWeb()
                 }
                 if (!hasNotificationPermission()) {
@@ -333,7 +379,7 @@ class WebNotificationManager(
         if (isReleased || !permissionGrantedNow) return
         if (currentPlaybackState == "playing") {
             pendingMediaNotificationAfterPermission = false
-            if (currentTitle.isEmpty() && currentArtist.isEmpty()) {
+            if ((currentTitle.isEmpty() && currentArtist.isEmpty()) || currentArtworkUrl.isEmpty()) {
                 onRequestTrackMetadataFromWeb()
             }
             showOrUpdateMediaNotification()
@@ -378,6 +424,7 @@ class WebNotificationManager(
             album = currentAlbum,
             artworkUrl = currentArtworkUrl,
             artworkBitmap = currentArtworkBitmap,
+            artworkLoadFailed = currentArtworkLoadFailed,
             playbackState = currentPlaybackState,
             durationMs = durationMs,
             positionMs = positionMs,
@@ -386,33 +433,79 @@ class WebNotificationManager(
         )
     }
 
-    private fun sanitizeHttpUrl(rawUrl: String?): String? {
+    private fun sanitizeArtworkUrl(rawUrl: String?): String? {
         val trimmed = rawUrl?.trim().orEmpty()
         if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("data:image/", ignoreCase = true)) {
+            return trimmed
+        }
         val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return null
         val scheme = uri.scheme?.lowercase()
         return if (scheme == "https" || scheme == "http") trimmed else null
     }
 
+    private fun isDummyLogoUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("/assets/pawtify.png") ||
+            lower.contains("/assets/icon-") ||
+            lower.contains("apple-touch-icon") ||
+            lower.contains("favicon.ico")
+    }
+
+    private fun buildArtworkCandidateUrls(primaryUrl: String): List<String> {
+        val candidates = LinkedHashSet<String>()
+        candidates.add(primaryUrl)
+
+        val lower = primaryUrl.lowercase()
+        if (lower.contains("googleusercontent.com") || lower.contains("ggpht.com")) {
+            val base = primaryUrl.substringBefore('=')
+            if (base.isNotEmpty() && base != primaryUrl) {
+                candidates.add("$base=w512-h512-l90-rj")
+                candidates.add("$base=s512")
+                candidates.add(base)
+            }
+        } else if (lower.contains("ytimg.com/vi/")) {
+            val match = Regex("(https?://[^/]+/vi/[a-zA-Z0-9_-]{6,32})/").find(primaryUrl)
+            if (match != null) {
+                val prefix = match.groupValues[1]
+                candidates.add("$prefix/hqdefault.jpg")
+                candidates.add("$prefix/mqdefault.jpg")
+            }
+        }
+
+        return candidates.toList()
+    }
+
     private fun loadBitmapAsync(
         urlString: String,
         maxDimension: Int,
+        cropSquare: Boolean,
         onLoaded: (Bitmap?) -> Unit
     ) {
         imageExecutor.execute {
             val bitmap = runCatching {
-                val connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = IMAGE_CONNECT_TIMEOUT_MS
-                    readTimeout = IMAGE_READ_TIMEOUT_MS
-                    instanceFollowRedirects = true
-                    doInput = true
-                }
-                try {
-                    if (connection.responseCode !in 200..299) return@runCatching null
-                    val bytes = connection.inputStream.use { it.readBytes() }
-                    decodeSampledBitmap(bytes, maxDimension)
-                } finally {
-                    connection.disconnect()
+                if (urlString.startsWith("data:image/", ignoreCase = true)) {
+                    val commaIdx = urlString.indexOf(',')
+                    if (commaIdx <= 0) return@runCatching null
+                    val base64Part = urlString.substring(commaIdx + 1)
+                    val decodedBytes = Base64.decode(base64Part, Base64.DEFAULT)
+                    decodeSampledBitmap(decodedBytes, maxDimension, cropSquare, isYtHqDefault = false)
+                } else {
+                    val candidates = buildArtworkCandidateUrls(urlString)
+                    var resolved: Bitmap? = null
+                    for (candidate in candidates) {
+                        val bytes = downloadImageBytesFollowingRedirects(candidate)
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            val isYtHq = candidate.contains("ytimg.com/vi/", ignoreCase = true) &&
+                                candidate.endsWith("/hqdefault.jpg", ignoreCase = true)
+                            val decoded = decodeSampledBitmap(bytes, maxDimension, cropSquare, isYtHq)
+                            if (decoded != null) {
+                                resolved = decoded
+                                break
+                            }
+                        }
+                    }
+                    resolved
                 }
             }.getOrNull()
 
@@ -422,7 +515,47 @@ class WebNotificationManager(
         }
     }
 
-    private fun decodeSampledBitmap(bytes: ByteArray, maxDimension: Int): Bitmap? {
+    private fun downloadImageBytesFollowingRedirects(initialUrl: String): ByteArray? {
+        var currentUrl = initialUrl
+        for (attempt in 0..MAX_IMAGE_REDIRECTS) {
+            val connection = (URL(currentUrl).openConnection() as? HttpURLConnection) ?: return null
+            connection.connectTimeout = IMAGE_CONNECT_TIMEOUT_MS
+            connection.readTimeout = IMAGE_READ_TIMEOUT_MS
+            connection.instanceFollowRedirects = false
+            connection.doInput = true
+            connection.setRequestProperty("User-Agent", BROWSER_USER_AGENT)
+            connection.setRequestProperty("Accept", "image/jpeg,image/png,image/webp,image/*;q=0.8")
+            connection.setRequestProperty("Referer", MainActivity.TARGET_WEB_URL)
+            runCatching {
+                val cookie = CookieManager.getInstance().getCookie(currentUrl)
+                if (!cookie.isNullOrBlank()) {
+                    connection.setRequestProperty("Cookie", cookie)
+                }
+            }
+
+            try {
+                val code = connection.responseCode
+                if (code in 300..399) {
+                    val location = connection.getHeaderField("Location")
+                    if (location.isNullOrBlank()) return null
+                    currentUrl = URL(URL(currentUrl), location).toString()
+                    continue
+                }
+                if (code !in 200..299) return null
+                return connection.inputStream.use { it.readBytes() }
+            } finally {
+                connection.disconnect()
+            }
+        }
+        return null
+    }
+
+    private fun decodeSampledBitmap(
+        bytes: ByteArray,
+        maxDimension: Int,
+        cropSquare: Boolean,
+        isYtHqDefault: Boolean
+    ): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -435,7 +568,37 @@ class WebNotificationManager(
         }
 
         val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+        val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
+        if (!cropSquare) return raw
+
+        return cropToCleanSquare(raw, isYtHqDefault)
+    }
+
+    /**
+     * Center-crops rectangular thumbnails (and strips YouTube `hqdefault.jpg` top/bottom black
+     * letterbox bars) so notification cards and Dynamic Island capsules display crisp square art.
+     */
+    private fun cropToCleanSquare(source: Bitmap, isYtHqDefault: Boolean): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w <= 0 || h <= 0) return source
+
+        // YouTube hqdefault.jpg is 480x360 (4:3) containing a 16:9 image with 45px black bars top/bottom
+        if (isYtHqDefault && w > h && (w * 3) / 4 == h) {
+            val contentHeight = (w * 9) / 16
+            val side = contentHeight.coerceAtMost(h).coerceAtMost(w)
+            val left = (w - side) / 2
+            val top = (h - side) / 2
+            return runCatching { Bitmap.createBitmap(source, left, top, side, side) }
+                .getOrDefault(source)
+        }
+
+        if (w == h) return source
+        val side = minOf(w, h)
+        val left = (w - side) / 2
+        val top = (h - side) / 2
+        return runCatching { Bitmap.createBitmap(source, left, top, side, side) }
+            .getOrDefault(source)
     }
 
     fun release() {
@@ -444,6 +607,7 @@ class WebNotificationManager(
         MediaPlaybackBridge.onMediaAction = null
         MediaPlaybackBridge.onNotificationDismissed = null
         clearMediaNotification()
+        artworkCache.evictAll()
         imageExecutor.shutdownNow()
     }
 }

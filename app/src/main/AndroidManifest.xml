@@ -35,18 +35,33 @@
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
             android:windowSoftInputMode="adjustResize"
-            android:launchMode="singleTop">
+            android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- App Links & Deep Linking for pawtify-meow.vercel.app -->
+            <!-- App Links & Hotlinks for pawtify-meow.vercel.app (HTTPS & HTTP, all paths) -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="pawtify-meow.vercel.app" />
+                <data
+                    android:scheme="https"
+                    android:host="pawtify-meow.vercel.app"
+                    android:pathPrefix="/" />
+                <data
+                    android:scheme="http"
+                    android:host="pawtify-meow.vercel.app"
+                    android:pathPrefix="/" />
+            </intent-filter>
+
+            <!-- Custom scheme hotlink fallback (pawtify://song/..., pawtify://playlist/...) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="pawtify" />
             </intent-filter>
         </activity>
 

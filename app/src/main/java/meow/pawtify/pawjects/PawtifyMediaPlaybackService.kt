@@ -37,6 +37,7 @@ object MediaPlaybackBridge {
         val album: String = "",
         val artworkUrl: String = "",
         val artworkBitmap: Bitmap? = null,
+        val artworkLoadFailed: Boolean = false,
         val playbackState: String = "none", // "playing", "paused", "none"
         val durationMs: Long = -1L,
         val positionMs: Long = 0L,
@@ -347,7 +348,13 @@ class PawtifyMediaPlaybackService : MediaBrowserServiceCompat() {
         val notification = buildMediaNotification(snap, forceOngoing = isPlaying)
 
         if (isPlaying) {
-            promoteToForeground(notification)
+            if (!isInForeground) {
+                promoteToForeground(notification)
+            } else {
+                // Explicitly notify so Android SystemUI & Dynamic Island immediately redraw
+                // updated track thumbnails and metadata without holding onto stale artwork.
+                notificationManager.notify(MEDIA_NOTIFICATION_ID, notification)
+            }
         } else {
             // Detach foreground so the paused card can be swiped away naturally
             if (isInForeground) {
@@ -399,13 +406,27 @@ class PawtifyMediaPlaybackService : MediaBrowserServiceCompat() {
         ensureMediaChannel(this)
     }
 
+    private fun resolveNotificationArtwork(snap: MediaPlaybackBridge.Snapshot): Bitmap? {
+        val loaded = snap.artworkBitmap
+        if (loaded != null && !loaded.isRecycled) return loaded
+        // Only fall back to the Pawtify logo when there is no real track thumbnail URL or loading failed.
+        // While a real track thumbnail is in flight, avoid locking SystemUI onto the dummy logo.
+        if (snap.artworkUrl.isEmpty() || snap.artworkLoadFailed) {
+            return defaultArtworkBitmap
+        }
+        return null
+    }
+
     private fun updateSessionMetadata(snap: MediaPlaybackBridge.Snapshot) {
         val displayTitle = snap.title.ifEmpty { getString(R.string.app_name) }
         val displayArtist = snap.artist.ifEmpty { getString(R.string.media_now_playing) }
-        val artwork = snap.artworkBitmap ?: defaultArtworkBitmap
+        val artwork = resolveNotificationArtwork(snap)
+        val hasRealArtwork = snap.artworkBitmap != null && !snap.artworkBitmap.isRecycled
+        val dynamicMediaId =
+            "pawtify_${displayTitle.hashCode()}_${displayArtist.hashCode()}_${snap.artworkUrl.hashCode()}_${if (hasRealArtwork) 1 else 0}"
 
         val metadataBuilder = MediaMetadataCompat.Builder()
-            .putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, "pawtify_active_track")
+            .putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, dynamicMediaId)
             .putString(MediaMetadataCompat.METADATA_KEY_TITLE, displayTitle)
             .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, displayTitle)
             .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, displayArtist)
@@ -464,7 +485,7 @@ class PawtifyMediaPlaybackService : MediaBrowserServiceCompat() {
         val isPlaying = snap.playbackState == "playing"
         val displayTitle = snap.title.ifEmpty { getString(R.string.app_name) }
         val displayArtist = snap.artist.ifEmpty { getString(R.string.media_now_playing) }
-        val artwork = snap.artworkBitmap ?: defaultArtworkBitmap
+        val artwork = resolveNotificationArtwork(snap)
 
         val tickerText = if (displayArtist.isNotEmpty()) {
             "$displayTitle - $displayArtist"

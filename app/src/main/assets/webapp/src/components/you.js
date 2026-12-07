@@ -4,12 +4,6 @@ import {
   isAppInstalled,
 } from '../utils/utils.js';
 
-function getThemeIcon(mode) {
-  if (mode === 'light') return 'light_mode';
-  if (mode === 'dark') return 'dark_mode';
-  return 'contrast';
-}
-
 function getThemeLabel(mode) {
   if (mode === 'light') return 'Light';
   if (mode === 'dark') return 'Dark';
@@ -102,9 +96,6 @@ export function renderYouPage() {
               </div>
             </div>
             <div class="you-profile-actions">
-              <button class="icon-btn" data-action="cycle-theme" type="button" aria-label="Switch theme (current: ${getThemeLabel(themeMode)})" title="Theme: ${getThemeLabel(themeMode)}">
-                <span class="material-symbols-rounded">${getThemeIcon(themeMode)}</span>
-              </button>
               <button class="icon-btn" data-action="open-settings" type="button" aria-label="Settings" title="Settings">
                 <span class="material-symbols-rounded">settings</span>
               </button>
@@ -188,16 +179,6 @@ export function renderSettingsSections() {
             <span class="md3-switch-thumb"></span>
           </button>
         </div>
-
-        <div class="settings-flat-row">
-          <div class="settings-flat-info">
-            <div class="settings-flat-label">Floating Video Window</div>
-            <div class="settings-flat-desc">Watch official music video alongside playback</div>
-          </div>
-          <button class="md3-switch ${state.videoVisible ? 'active' : ''}" data-action="toggle-video" type="button" role="switch" aria-checked="${state.videoVisible ? 'true' : 'false'}" aria-label="Toggle Video Player">
-            <span class="md3-switch-thumb"></span>
-          </button>
-        </div>
       </div>
 
       <!-- 2. Playback & Engine -->
@@ -208,7 +189,7 @@ export function renderSettingsSections() {
         <div class="settings-flat-row">
           <div class="settings-flat-info">
             <div class="settings-flat-label">Continuous Streaming (Autoplay)</div>
-            <div class="settings-flat-desc">Play similar YouTube Music songs when your queue ends</div>
+            <div class="settings-flat-desc">Keep playing similar tracks when your queue ends</div>
           </div>
           <button class="md3-switch ${state.autoplay !== false ? 'active' : ''}" data-action="toggle-autoplay" type="button" role="switch" aria-checked="${state.autoplay !== false ? 'true' : 'false'}" aria-label="Toggle Continuous Autoplay">
             <span class="md3-switch-thumb"></span>
@@ -265,17 +246,19 @@ export function renderSettingsSections() {
           </button>
         </div>
 
-        <div class="settings-flat-row">
+        <div class="settings-flat-row settings-row-stack">
           <div class="settings-flat-info">
-            <div class="settings-flat-label">Export / Import Library</div>
-            <div class="settings-flat-desc">Export JSON backup or restore saved playlists</div>
+            <div class="settings-flat-label">Library Backup</div>
+            <div class="settings-flat-desc">Import saved playlists or export a JSON backup of your library</div>
           </div>
-          <div class="settings-btn-row">
-            <button class="btn btn-soft btn-sm" data-action="export-library" type="button">
-              <span class="material-symbols-rounded">upload</span> Export
-            </button>
+          <div class="settings-btn-row settings-library-actions">
             <button class="btn btn-soft btn-sm" data-action="import-library" type="button">
-              <span class="material-symbols-rounded">download</span> Import
+              <span class="material-symbols-rounded">download</span>
+              <span>Import Library</span>
+            </button>
+            <button class="btn btn-soft btn-sm" data-action="export-library" type="button">
+              <span class="material-symbols-rounded">upload</span>
+              <span>Export Library</span>
             </button>
           </div>
         </div>

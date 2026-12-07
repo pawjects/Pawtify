@@ -61,7 +61,6 @@ export function renderPlayerBar(force = false) {
      </div>
 
      <div class="player-bar-right">
-       <button class="control-btn ${state.videoVisible ? 'active' : ''}" data-action="toggle-video" type="button" aria-label="Toggle Video Mode" title="Watch Video"><span class="material-symbols-rounded">tv</span></button>
        <button class="control-btn" data-action="open-queue" type="button" aria-label="Queue" title="Up next"><span class="material-symbols-rounded">queue_music</span></button>
        <button class="control-btn" data-action="open-playlist-picker" data-song-id="${escapeHTML(song.id)}" type="button" aria-label="Add to playlist" title="Add to playlist"><span class="material-symbols-rounded">playlist_add</span></button>
        <button class="control-btn" data-action="open-song-details" type="button" aria-label="Details" title="Track details"><span class="material-symbols-rounded">info</span></button>
