@@ -70,13 +70,19 @@ Prefer listening right from your terminal? **Pawtify CLI** brings the same priva
 - **〰️ Wavy Seek Scrubber:** Animated interactive playback bar with click-to-seek, speed control, shuffle, repeat, and volume slider.
 - **💾 Local Library & Backups:** Privacy-first local persistence in `~/.pawtify/` (`library.json` and timestamped JSON exports in `~/.pawtify/backups/`).
 
-### Quick Install (Termux / Linux / macOS)
+### Universal Install (`curl`)
 
+**Linux / macOS / Termux / WSL:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/pawjects/Pawtify/main/cli/install.sh | bash
+curl -fsSL https://pawtify-meow.vercel.app/install.sh | bash
 ```
 
-Once installed, launch Pawtify from any directory with `pawtify`. For manual setup, Windows (PowerShell) instructions, and keyboard shortcuts, see [`cli/setup_guide.md`](cli/setup_guide.md).
+**Windows (PowerShell):**
+```powershell
+curl.exe -fsSL https://pawtify-meow.vercel.app/install.ps1 | powershell -Command -
+```
+
+Once installed, launch Pawtify from any directory with `pawtify` (or `pawtify "song name"`). Run `pawtify --doctor` to verify dependencies or `pawtify --update` to update. See [`cli/setup_guide.md`](cli/setup_guide.md) for all options and keyboard shortcuts.
 
 ---
 

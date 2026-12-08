@@ -3,11 +3,35 @@
   "version": 2,
   "builds": [
     { "src": "server/index.js", "use": "@vercel/node" },
-    { "src": "client/**", "use": "@vercel/static" }
+    { "src": "client/**", "use": "@vercel/static" },
+    { "src": "cli/**", "use": "@vercel/static" }
   ],
   "routes": [
     { "src": "^/api/(.*)$", "dest": "/server/index.js" },
     { "src": "^/health$", "dest": "/server/index.js" },
+    {
+      "src": "^/install\\.sh$",
+      "dest": "/cli/install.sh",
+      "headers": {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "src": "^/install\\.ps1$",
+      "dest": "/cli/install.ps1",
+      "headers": {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "src": "^/cli/(.*)$",
+      "dest": "/cli/$1",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
     {
       "src": "^/sw\\.js$",
       "dest": "/client/sw.js",
