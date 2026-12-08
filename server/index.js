@@ -34,6 +34,27 @@ app.get('/sw.js', (req, res) => {
 app.use(express.static(path.join(__dirname, '../public')));
 app.use(express.static(path.join(__dirname, '../client')));
 
+// Universal CLI curl installer & CLI files
+const cliDir = path.join(__dirname, '../cli');
+app.get('/install.sh', (req, res) => {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.sendFile(path.join(cliDir, 'install.sh'));
+});
+app.get('/install.ps1', (req, res) => {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.sendFile(path.join(cliDir, 'install.ps1'));
+});
+app.use(
+  '/cli',
+  express.static(cliDir, {
+    setHeaders: (res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    },
+  })
+);
+
 // Search API endpoint
 app.all('/api/search', searchHandler);
 

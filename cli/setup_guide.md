@@ -5,73 +5,56 @@ Part of [Pawtify](https://github.com/pawjects/Pawtify) by [@pawjects](https://gi
 
 ---
 
-## Quick Install (`curl`)
+## Universal `curl` Install
 
-Downloads only the `cli/` files without cloning the rest of the repository.
-
-### One-Line Setup (Termux / Linux / macOS)
+### Linux / macOS / Termux / WSL / Git Bash
+```bash
+curl -fsSL https://pawtify-meow.vercel.app/install.sh | bash
+```
+Or directly from GitHub:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/pawjects/Pawtify/main/cli/install.sh | bash
 ```
 
-### Manual `curl` Setup
-```bash
-mkdir -p ~/pawtify-cli && cd ~/pawtify-cli
-curl -fsSLO https://raw.githubusercontent.com/pawjects/Pawtify/main/cli/pawtify.py \
-          -O https://raw.githubusercontent.com/pawjects/Pawtify/main/cli/requirements.txt
-```
+What the universal installer does automatically:
+- Downloads only `pawtify.py` and `requirements.txt` into `~/.pawtify/cli/`
+- Creates a PEP 668–safe isolated virtual environment at `~/.pawtify/venv/` (automatically bootstrapping `pip` if `ensurepip` is missing—no `sudo` required)
+- Installs `mpv` when package permissions allow (and falls back cleanly to `ffplay` if available)
+- Installs a global `pawtify` command in `~/.local/bin/pawtify` (or `$PREFIX/bin/pawtify` on Termux) and configures `PATH`
+- Verifies your setup with `pawtify --doctor`
 
-#### Termux (Android)
-Run inside native Termux (not `proot` Ubuntu) for direct hardware audio:
-```bash
-termux-setup-storage
-pkg update && pkg upgrade -y
-pkg install -y python mpv python-pillow
-pip install -r requirements.txt
-python pawtify.py
-```
-
-#### Debian / Ubuntu
-```bash
-sudo apt update && sudo apt install -y python3 python3-pip mpv
-pip install --user -r requirements.txt
-python3 pawtify.py
-```
-
-#### Arch Linux
-```bash
-sudo pacman -S --noconfirm python python-pip mpv
-pip install --user -r requirements.txt
-python3 pawtify.py
-```
-
-#### macOS
-```bash
-brew install python mpv
-pip3 install -r requirements.txt
-python3 pawtify.py
-```
-
-#### Windows (PowerShell)
+### Windows (PowerShell)
 ```powershell
-winget install mpv.net
-mkdir $HOME\pawtify-cli; cd $HOME\pawtify-cli
-curl.exe -fsSLO https://raw.githubusercontent.com/pawjects/Pawtify/main/cli/pawtify.py -O https://raw.githubusercontent.com/pawjects/Pawtify/main/cli/requirements.txt
-pip install -r requirements.txt
-python pawtify.py
+curl.exe -fsSL https://pawtify-meow.vercel.app/install.ps1 | powershell -Command -
+```
+(Optional for full seek/speed/volume controls on Windows: `winget install shinchiro.mpv`)
+
+### Update or Uninstall via `curl`
+```bash
+# Update in place
+pawtify --update
+
+# Uninstall (preserves ~/.pawtify/library.json)
+curl -fsSL https://pawtify-meow.vercel.app/install.sh | bash -s -- --uninstall
 ```
 
-On Unix systems, running `pawtify.py` once copies the executable to `$PREFIX/bin/pawtify` or `~/.local/bin/pawtify` so you can launch it from anywhere with:
+---
+
+## CLI Commands & Flags
 
 ```bash
-pawtify
+pawtify                  # Launch interactive TUI
+pawtify "daft punk"      # Open Search directly for a query
+pawtify --doctor         # Check Python, dependencies, and audio backend
+pawtify --update         # Self-update via curl
+pawtify --version        # Print installed CLI version
 ```
 
 ---
 
 ## Data & Backups
 
-User data is stored in `~/.pawtify/`:
+User data is stored locally in `~/.pawtify/`:
 * `~/.pawtify/library.json` — Liked tracks, history, and playback settings
 * `~/.pawtify/backups/` — Timestamped JSON backups created via **Settings → Export JSON** (also mirrored to `/sdcard/Download/` on Android)
 
@@ -84,10 +67,11 @@ User data is stored in `~/.pawtify/`:
 | `1` – `4` | Switch tabs (`Home`, `Search`, `Library`, `Settings`) |
 | `/` | Open Search |
 | `Tap Mini-Player` / `f` | Open Fullscreen Player |
-| `⌄` / `Esc` | Minimize Fullscreen Player |
+| `⌄` / `Esc` | Minimize Fullscreen Player (or exit search input) |
 | `Space` | Play / Pause |
 | `n` / `p` | Next / Previous track |
 | `s` / `r` | Toggle Shuffle / Repeat |
 | `l` | Toggle Synced Lyrics (LRCLIB) |
+| `m` / `−` / `+` | Mute / Volume Down / Volume Up |
 | `Click Scrubber` | Seek to timestamp |
 | `q` | Quit |
