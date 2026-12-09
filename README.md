@@ -82,7 +82,7 @@ curl -fsSL https://pawtify-meow.vercel.app/install.sh | bash
 curl.exe -fsSL https://pawtify-meow.vercel.app/install.ps1 | powershell -Command -
 ```
 
-Once installed, launch Pawtify from any directory with `pawtify` (or `pawtify "song name"`). Run `pawtify --doctor` to verify dependencies or `pawtify --update` to update. See [`cli/setup_guide.md`](cli/setup_guide.md) for all options and keyboard shortcuts.
+Once installed, launch Pawtify from any directory with `pawtify` (or `pawtify "song name"`). Run `pawtify --doctor` to verify dependencies or `pawtify --update` to update. See [`cli/README.md`](cli/README.md) for the complete CLI setup guide, options, and troubleshooting.
 
 ---
 
@@ -128,10 +128,12 @@ CMD ["npm", "start"]
 ```
 Pawtify/
 ├── cli/                        # Terminal music client (Python / Textual)
-│   ├── install.sh              # One-line cross-platform CLI installer
+│   ├── README.md               # Complete CLI setup, configuration & troubleshooting guide
+│   ├── install.sh              # Universal curl installer (Linux, macOS, Termux, WSL)
+│   ├── install.ps1             # Universal curl.exe installer (Windows PowerShell)
 │   ├── pawtify.py              # Textual TUI, mpv IPC player & LRCLIB lyrics
 │   ├── requirements.txt        # Python dependencies for Pawtify CLI
-│   └── setup_guide.md          # Platform setup instructions & keybindings
+│   └── setup_guide.md          # Quick-reference setup sheet
 ├── client/                     # Frontend client (Vanilla ES6 Modules)
 │   ├── assets/                 # High-resolution logos, PWA icons, masks
 │   ├── src/
