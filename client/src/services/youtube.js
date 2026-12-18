@@ -64,6 +64,7 @@ window.onYouTubeIframeAPIReady = function () {
           refreshPlaybackUI();
         },
         onError: (e) => {
+          if (state.usingDirectAudio) return;
           console.warn('YouTube Player Error:', e.data);
           handlePlaybackError(e.data);
         },
@@ -364,6 +365,11 @@ let lastAndroidPositionSync = 0;
 export function startYTPoll() {
   if (globals.ytPollInterval) clearInterval(globals.ytPollInterval);
   globals.ytPollInterval = setInterval(() => {
+    if (state.usingDirectAudio) {
+      clearInterval(globals.ytPollInterval);
+      globals.ytPollInterval = null;
+      return;
+    }
     if (
       globals.ytPlayerReady &&
       globals.ytPlayer &&
@@ -429,6 +435,9 @@ export function startYTPoll() {
 }
 
 export function onPlayerStateChange(event) {
+  if (state.usingDirectAudio) {
+    return;
+  }
   if (event.data === 1) {
     // PLAYING
     clearYtLoadTimeout();
@@ -507,7 +516,7 @@ if (typeof document !== 'undefined') {
     if (document.visibilityState === 'visible') {
       // PWA returned to foreground:
       // If we are in playing state and the player was suspended by the background policy, resume
-      if (state.isPlaying) {
+      if (state.isPlaying && !state.usingDirectAudio) {
         if (
           globals.ytPlayerReady &&
           globals.ytPlayer &&
@@ -633,6 +642,13 @@ export function mapServerSong(x) {
 
 export function getExactAudioQuality() {
   if (!state.currentSong) return '160kbps Opus';
+
+  if (state.usingDirectAudio) {
+    const q = state.audioQuality || 'high';
+    if (q === 'very-high') return '256kbps AAC Direct';
+    if (q === 'normal') return '128kbps AAC Direct';
+    return '160kbps AAC Direct';
+  }
 
   // 1. Check verified bitrate & format on song object
   if (state.currentSong.bitrate || state.currentSong.audioBitrate) {

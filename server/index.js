@@ -2,8 +2,11 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const searchHandler = require('./api/search');
+const streamHandler = require('./api/stream');
+const importPlaylistHandler = require('./api/importPlaylist');
 
 const app = express();
+app.use(express.json({ limit: '1mb' }));
 const PORT = 3000;
 
 // Enable CORS for all incoming requests
@@ -55,8 +58,10 @@ app.use(
   })
 );
 
-// Search API endpoint
+// Search, Direct Audio Stream, & Playlist Importer API endpoints
 app.all('/api/search', searchHandler);
+app.all('/api/stream', streamHandler);
+app.all('/api/import-playlist', importPlaylistHandler);
 
 // Health check endpoint
 app.get('/health', (req, res) => {

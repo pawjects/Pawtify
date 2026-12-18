@@ -47,8 +47,90 @@ import { updateWavyProgress } from './wavyProgress.js';
 import { renderQueuePanel } from './queuePanel.js';
 import { updateDynamicNowPlayingTheme } from '../utils/themeEngine.js';
 import { fetchLyricsForSong } from '../services/lyricsService.js';
+import {
+  playWithDirectAudio,
+  pauseDirectAudio,
+  resumeDirectAudio,
+  seekDirectAudio,
+  setDirectAudioVolume,
+  stopDirectAudio,
+  registerAudioEngineCallbacks,
+} from '../services/audioEngine.js';
 
 let autoplayRequestToken = 0;
+let audioCallbacksRegistered = false;
+
+function fallbackToYouTubePlayer(song, autoplay = true) {
+  if (!song || !song.id) return;
+  state.usingDirectAudio = false;
+  if (autoplay) startYtLoadTimeout();
+  if (
+    globals.ytPlayerReady &&
+    globals.ytPlayer &&
+    typeof globals.ytPlayer.loadVideoById === 'function'
+  ) {
+    try {
+      if (autoplay) globals.ytPlayer.loadVideoById(song.id);
+      else globals.ytPlayer.cueVideoById(song.id);
+    } catch (e) {
+      console.warn('loadVideoById error:', e);
+      handlePlaybackError(e);
+    }
+  } else {
+    globals.pendingVideoId = song.id;
+    globals.pendingAutoplay = autoplay;
+    loadYTApi();
+  }
+}
+
+function ensureAudioCallbacksRegistered() {
+  if (audioCallbacksRegistered) return;
+  audioCallbacksRegistered = true;
+  registerAudioEngineCallbacks({
+    onEnded: () => {
+      if (state.sleepAtEndOfTrack) {
+        state.sleepAtEndOfTrack = false;
+        state.sleepTimer = false;
+        state.sleepTimerMinutes = null;
+        pause();
+        showToast('Sleep timer ended playback');
+        return;
+      }
+      if (state.repeatMode === 'one' && state.currentSong) {
+        seekDirectAudio(0);
+        state.progress = 0;
+        resumeDirectAudio().catch(() => {
+          play(state.currentSong, state.queue, true, { fromQueue: true });
+        });
+      } else if (state.autoplay !== false) {
+        nextTrack();
+      } else {
+        pause();
+      }
+    },
+    onFallback: (song, autoplay) => {
+      fallbackToYouTubePlayer(song, autoplay);
+    },
+    onStarted: (song) => {
+      try {
+        updateMediaSession(song);
+      } catch (_) {}
+      try {
+        if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+          navigator.mediaSession.playbackState = 'playing';
+        }
+      } catch (_) {}
+      if (typeof window !== 'undefined' && window.AndroidBridge) {
+        try { window.AndroidBridge.updatePlaybackState(true); } catch (_) {}
+      }
+      updateDynamicNowPlayingTheme(song, true);
+      refreshPlaybackUI();
+      if (state.fullscreenPlayer) renderFullscreenPlayer();
+    },
+  });
+}
+
+ensureAudioCallbacksRegistered();
 
 function makeQueueId(idx = 0) {
   return `qid_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 8)}`;
@@ -329,23 +411,14 @@ export async function play(song, queue = null, autoplay = true, options = {}) {
       navigator.mediaSession.playbackState = autoplay ? 'playing' : 'paused';
     }
   } catch (e) {}
+  ensureAudioCallbacksRegistered();
   if (autoplay) startYtLoadTimeout();
-  if (
-    globals.ytPlayerReady &&
-    globals.ytPlayer &&
-    typeof globals.ytPlayer.loadVideoById === 'function'
-  ) {
-    try {
-      if (autoplay) globals.ytPlayer.loadVideoById(playableSong.id);
-      else globals.ytPlayer.cueVideoById(playableSong.id);
-    } catch (e) {
-      console.warn('loadVideoById error:', e);
-      handlePlaybackError(e);
-    }
+  if (autoplay && !playableSong.isVideo) {
+    // Non-blocking launch: direct audio stream plays first, auto-falls back to YT embed if needed
+    playWithDirectAudio(playableSong, true);
   } else {
-    globals.pendingVideoId = playableSong.id;
-    globals.pendingAutoplay = autoplay;
-    loadYTApi();
+    stopDirectAudio();
+    fallbackToYouTubePlayer(playableSong, autoplay);
   }
   addRecentlyPlayed(playableSong.id, playableSong);
   persistPlayer();
@@ -375,6 +448,9 @@ export async function play(song, queue = null, autoplay = true, options = {}) {
 export function pause() {
   stopBackgroundAudio();
   updateDynamicNowPlayingTheme(state.currentSong, false);
+  if (state.usingDirectAudio) {
+    pauseDirectAudio();
+  }
   if (globals.ytPlayerReady && globals.ytPlayer) {
     try {
       if (typeof globals.ytPlayer.pauseVideo === 'function')
@@ -412,39 +488,55 @@ export async function togglePlay() {
   }
   if (state.isPlaying) pause();
   else {
-    startYtLoadTimeout();
+    ensureAudioCallbacksRegistered();
     startBackgroundAudio();
-    if (globals.ytPlayerReady && globals.ytPlayer) {
+    if (state.usingDirectAudio) {
       try {
-        const pState =
-          typeof globals.ytPlayer.getPlayerState === 'function'
-            ? globals.ytPlayer.getPlayerState()
-            : -1;
-        if (pState === -1 || pState === 5) {
-          if (typeof globals.ytPlayer.loadVideoById === 'function') {
-            globals.ytPlayer.loadVideoById(state.currentSong.id);
-          }
-        } else if (typeof globals.ytPlayer.playVideo === 'function') {
-          globals.ytPlayer.playVideo();
-        }
-        const iframe =
-          typeof globals.ytPlayer.getIframe === 'function'
-            ? globals.ytPlayer.getIframe()
-            : null;
-        if (iframe && iframe.contentWindow)
-          iframe.contentWindow.postMessage(
-            JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
-            '*'
-          );
-      } catch (e) {
-        console.warn('playVideo error:', e);
+        await resumeDirectAudio();
+        state.isPlaying = true;
+        state.isLoading = false;
+      } catch (err) {
+        await playWithDirectAudio(state.currentSong, true);
       }
+    } else if (!state.currentSong.isVideo) {
+      startYtLoadTimeout();
+      playWithDirectAudio(state.currentSong, true);
+      state.isPlaying = true;
     } else {
-      globals.pendingVideoId = state.currentSong.id;
-      globals.pendingAutoplay = true;
-      loadYTApi();
+      startYtLoadTimeout();
+      if (globals.ytPlayerReady && globals.ytPlayer) {
+        try {
+          const pState =
+            typeof globals.ytPlayer.getPlayerState === 'function'
+              ? globals.ytPlayer.getPlayerState()
+              : -1;
+          if (pState === -1 || pState === 5) {
+            if (typeof globals.ytPlayer.loadVideoById === 'function') {
+              globals.ytPlayer.loadVideoById(state.currentSong.id);
+            }
+          } else if (typeof globals.ytPlayer.playVideo === 'function') {
+            globals.ytPlayer.playVideo();
+          }
+          const iframe =
+            typeof globals.ytPlayer.getIframe === 'function'
+              ? globals.ytPlayer.getIframe()
+              : null;
+          if (iframe && iframe.contentWindow)
+            iframe.contentWindow.postMessage(
+              JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+              '*'
+            );
+        } catch (e) {
+          console.warn('playVideo error:', e);
+        }
+      } else {
+        globals.pendingVideoId = state.currentSong.id;
+        globals.pendingAutoplay = true;
+        loadYTApi();
+      }
+      state.isPlaying = true;
+      startYTPoll();
     }
-    state.isPlaying = true;
     updateDynamicNowPlayingTheme(state.currentSong, true);
     try {
       updateMediaSession(state.currentSong);
@@ -459,7 +551,6 @@ export async function togglePlay() {
         window.AndroidBridge.updatePlaybackState(true);
       } catch (e) {}
     }
-    startYTPoll();
   }
   persistPlayer();
   refreshPlaybackUI();
@@ -634,7 +725,9 @@ export function previousTrack() {
 
 export function seekTo(seconds) {
   if (!Number.isFinite(seconds)) return;
-  if (globals.ytPlayerReady && globals.ytPlayer && globals.ytPlayer.getIframe) {
+  if (state.usingDirectAudio) {
+    seekDirectAudio(seconds);
+  } else if (globals.ytPlayerReady && globals.ytPlayer && globals.ytPlayer.getIframe) {
     try {
       globals.ytPlayer.seekTo(seconds, true);
       const iframe = globals.ytPlayer.getIframe();
@@ -660,6 +753,7 @@ export function seekTo(seconds) {
 export function setVolume(value) {
   const clamped = Math.max(0, Math.min(1, value));
   state.volume = clamped;
+  setDirectAudioVolume(clamped);
   if (globals.ytPlayerReady && globals.ytPlayer)
     globals.ytPlayer.setVolume(clamped * 100);
   const nativeAudio = getNativeAudio();
@@ -851,6 +945,7 @@ export function dismissPlayer() {
       navigator.mediaSession.metadata = null;
     }
   } catch (e) {}
+  stopDirectAudio();
   stopBackgroundAudio();
   if (globals.ytPlayerReady && globals.ytPlayer && typeof globals.ytPlayer.stopVideo === 'function') {
     try {
@@ -1020,21 +1115,13 @@ export async function playQueueTrack(index) {
     }
   } catch (e) {}
 
+  ensureAudioCallbacksRegistered();
   startYtLoadTimeout();
-  if (
-    globals.ytPlayerReady &&
-    globals.ytPlayer &&
-    typeof globals.ytPlayer.loadVideoById === 'function'
-  ) {
-    try {
-      globals.ytPlayer.loadVideoById(playableSong.id);
-    } catch (e) {
-      handlePlaybackError(e);
-    }
+  if (!playableSong.isVideo) {
+    playWithDirectAudio(playableSong, true);
   } else {
-    globals.pendingVideoId = playableSong.id;
-    globals.pendingAutoplay = true;
-    loadYTApi();
+    stopDirectAudio();
+    fallbackToYouTubePlayer(playableSong, true);
   }
 
   addRecentlyPlayed(playableSong.id, playableSong);

@@ -367,3 +367,79 @@ export async function fetchSearchSuggestions(query, signal = null) {
     return [];
   }
 }
+
+export function detectSupportedMusicUrl(raw) {
+  const input = String(raw || '').trim();
+  if (!input) return null;
+
+  const spotifyUri = input.match(/^spotify:(playlist|album|track):([A-Za-z0-9]+)/i);
+  if (spotifyUri) {
+    return {
+      url: input,
+      provider: 'spotify',
+      kind: spotifyUri[1].toLowerCase(),
+      id: spotifyUri[2],
+    };
+  }
+
+  const spotifyUrl = input.match(
+    /^https?:\/\/open\.spotify\.com\/(?:intl-[a-z-]+\/)?(playlist|album|track)\/([A-Za-z0-9]+)/i
+  );
+  if (spotifyUrl) {
+    return {
+      url: input,
+      provider: 'spotify',
+      kind: spotifyUrl[1].toLowerCase(),
+      id: spotifyUrl[2],
+    };
+  }
+
+  if (/^https?:\/\/(?:www\.|music\.|m\.)?(?:youtube\.com|youtu\.be)\//i.test(input)) {
+    let kind = 'playlist';
+    if (/[?&]v=|youtu\.be\/|\/shorts\//i.test(input) && !/[?&]list=/i.test(input)) {
+      kind = 'track';
+    }
+    return {
+      url: input,
+      provider: 'youtube',
+      kind,
+      id: input,
+    };
+  }
+
+  return null;
+}
+
+export async function importPlaylistFromUrl(url, signal = null) {
+  const res = await fetch('/api/import-playlist', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: String(url || '').trim() }),
+    signal,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) {
+    throw new Error(data.error || 'Could not import this playlist URL.');
+  }
+  const songs = (Array.isArray(data.items) ? data.items : [])
+    .map(mapServerSong)
+    .filter((s) => s && s.id);
+
+  return {
+    provider: data.provider || 'youtube',
+    kind: data.kind || 'playlist',
+    totalRequested: data.totalRequested || songs.length,
+    playlist: {
+      id: data.playlist?.id || `imported-${Date.now()}`,
+      name: data.playlist?.name || 'Imported Playlist',
+      uploaderName: data.playlist?.uploaderName || 'Pawtify',
+      coverUrl:
+        data.playlist?.coverUrl ||
+        songs[0]?.coverUrl ||
+        '/assets/pawtify.png',
+      songCount: songs.length,
+    },
+    songs,
+  };
+}
+

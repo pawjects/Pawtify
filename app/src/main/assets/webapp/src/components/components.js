@@ -1,7 +1,7 @@
 import { escapeHTML, getOptimizedArtwork, isAppInstalled } from '../utils/utils.js';
 import { state } from '../config/config.js';
 import { getSongById, dedupeSongs, rememberSongs } from '../core/details.js';
-import { fetchPlaylistDetails } from '../services/apiMapping.js';
+import { fetchPlaylistDetails, detectSupportedMusicUrl } from '../services/apiMapping.js';
 import { isArtistFollowed, isPlaylistSaved, isAlbumSaved } from './player.js';
 
 export function renderSongRowSkeleton() {
@@ -105,6 +105,71 @@ export function renderHomeScrollCard(song, index, source, playlistId = '') {
 }
 
 export function renderSearchResults() {
+  const detectedUrl = detectSupportedMusicUrl(state.searchQuery);
+  if (detectedUrl) {
+    const providerLabel = detectedUrl.provider === 'spotify' ? 'Spotify' : 'YouTube';
+    if (state.searchUrlImporting || state.searchLoading) {
+      return `
+        <div class="search-url-import-card loading">
+          <div class="search-url-import-head">
+            <span class="material-symbols-rounded play-loading-spinner" style="color:var(--md-sys-color-primary);">progress_activity</span>
+            <div>
+              <h3 class="search-url-import-title">Reading ${providerLabel} link...</h3>
+              <p class="search-url-import-sub">Matching tracks with YouTube Music catalog</p>
+            </div>
+          </div>
+        </div>
+        <div class="song-table">${Array(6).fill('').map(() => renderSongRowSkeleton()).join('')}</div>
+      `;
+    }
+    if (state.searchUrlError) {
+      return `
+        <div class="search-url-import-card error">
+          <div class="search-url-import-head">
+            <span class="material-symbols-rounded" style="color:var(--danger, #ef4444);">error</span>
+            <div style="flex:1;">
+              <h3 class="search-url-import-title">Could not read ${providerLabel} link</h3>
+              <p class="search-url-import-sub">${escapeHTML(state.searchUrlError)}</p>
+            </div>
+            <button class="btn btn-soft btn-sm" data-action="open-import-url-modal" data-url="${escapeHTML(state.searchQuery.trim())}" type="button">
+              <span class="material-symbols-rounded">link</span> Open Importer
+            </button>
+          </div>
+        </div>
+      `;
+    }
+    if (state.searchUrlImport && state.searchUrlImport.songs?.length) {
+      const imp = state.searchUrlImport;
+      const pl = imp.playlist || {};
+      const songsList = imp.songs || [];
+      return `
+        <div class="search-url-import-card">
+          <div class="search-url-import-banner">
+            <img class="search-url-import-cover" src="${escapeHTML(getOptimizedArtwork(pl.coverUrl, 240))}" alt="${escapeHTML(pl.name || 'Playlist')}" draggable="false" onerror="this.onerror=null;this.src='/assets/pawtify.png'" />
+            <div class="search-url-import-meta">
+              <span class="search-url-provider-badge">${escapeHTML(providerLabel)} ${escapeHTML(imp.kind || 'playlist')}</span>
+              <h3 class="search-url-import-title">${escapeHTML(pl.name || 'Imported Playlist')}</h3>
+              <p class="search-url-import-sub">${escapeHTML(pl.uploaderName || 'Pawtify')} &bull; ${songsList.length} track${songsList.length === 1 ? '' : 's'} ready</p>
+            </div>
+          </div>
+          <div class="search-url-import-actions">
+            <button class="btn btn-primary btn-sm" data-action="play-imported-search-playlist" type="button">
+              <span class="material-symbols-rounded">play_arrow</span>
+              <span>Play All</span>
+            </button>
+            <button class="btn btn-soft btn-sm" data-action="save-imported-search-playlist" type="button">
+              <span class="material-symbols-rounded">playlist_add</span>
+              <span>Save to Library</span>
+            </button>
+          </div>
+        </div>
+        <div class="song-table">
+          ${songsList.map((s, i) => renderSongRow(s, i + 1, 'search')).join('')}
+        </div>
+      `;
+    }
+  }
+
   const songs = state.searchResults?.songs || [];
   const videos = state.searchResults?.videos || [];
   const artists = state.searchResults?.artists || [];
@@ -488,11 +553,11 @@ export function renderSearchPage() {
           type="text"
           id="search-input"
           class="search-pill-input"
-          placeholder="What do you want to listen to?"
+          placeholder="Search songs or paste YouTube / Spotify URL"
           value="${escapeHTML(state.searchQuery)}"
           autocomplete="off"
           spellcheck="false"
-          aria-label="Search music, artists, playlists, albums"
+          aria-label="Search music, artists, playlists, albums, or paste URL"
         />
         <div id="search-dynamic-ui">
           ${renderSearchDynamicUI()}
@@ -755,6 +820,9 @@ export function renderLibraryPage() {
             </h1>
           </div>
           <div class="library-actions">
+            <button class="library-icon-btn" data-action="open-import-url-modal" type="button" aria-label="Import playlist URL" title="Import YouTube or Spotify URL">
+              <span class="material-symbols-rounded">link</span>
+            </button>
             <button class="library-icon-btn" data-action="navigate" data-path="/search" type="button" aria-label="Search in library" title="Search">
               <span class="material-symbols-rounded">search</span>
             </button>

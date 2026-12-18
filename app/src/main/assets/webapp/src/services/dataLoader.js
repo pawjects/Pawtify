@@ -316,3 +316,102 @@ export async function fetchSongById(songId) {
   rememberSongs([fallback]);
   return fallback;
 }
+
+export const HOME_MOODS = [
+  { id: 'for-you', label: 'For You', icon: 'auto_awesome', queries: [] },
+  {
+    id: 'focus',
+    label: 'Focus',
+    icon: 'center_focus_strong',
+    queries: ['instrumental study lo-fi ambient beats official', 'calm piano focus music official'],
+  },
+  {
+    id: 'chill',
+    label: 'Chill',
+    icon: 'spa',
+    queries: ['chill indie acoustic vibes official', 'hindi lo-fi chill aesthetic songs official'],
+  },
+  {
+    id: 'workout',
+    label: 'Workout',
+    icon: 'fitness_center',
+    queries: ['upbeat workout pop hip hop hits official', 'high energy gym workout hits official'],
+  },
+  {
+    id: 'late-night',
+    label: 'Late Night',
+    icon: 'bedtime',
+    queries: ['late night indie drive soothing official', 'midnight slow r&b chill official'],
+  },
+  {
+    id: 'party',
+    label: 'Party',
+    icon: 'celebration',
+    queries: ['upbeat dance pop party hits official', 'electronic club dance mix official'],
+  },
+  {
+    id: 'acoustic',
+    label: 'Acoustic',
+    icon: 'music_note',
+    queries: ['unplugged acoustic romantic indie official', 'anuv jain prateek kuhad acoustic official'],
+  },
+];
+
+let moodRequestToken = 0;
+
+export async function loadMoodMix(moodId) {
+  const target = HOME_MOODS.find((m) => m.id === moodId) || HOME_MOODS[0];
+  state.homeMood = target.id;
+  if (target.id === 'for-you') {
+    state.moodLoading = false;
+    if (state.route?.name === 'home') renderCurrentRoute();
+    return [];
+  }
+
+  const cached = state.moodCategories?.[target.id];
+  if (Array.isArray(cached) && cached.length > 0) {
+    state.moodLoading = false;
+    if (state.route?.name === 'home') renderCurrentRoute();
+    return cached;
+  }
+
+  const token = ++moodRequestToken;
+  state.moodLoading = true;
+  if (state.route?.name === 'home') renderCurrentRoute();
+
+  try {
+    const responses = await Promise.allSettled(
+      target.queries.map((q) => fetch(`/api/search?q=${encodeURIComponent(q)}`))
+    );
+    const collected = [];
+    for (const r of responses) {
+      if (r.status === 'fulfilled' && r.value.ok) {
+        const data = await r.value.json().catch(() => null);
+        if (data?.items) {
+          const parsed = data.items
+            .filter(isValidMusicContent)
+            .sort(prioritizeMusic)
+            .map(mapServerSong)
+            .filter((s) => s && s.id);
+          collected.push(...parsed);
+        }
+      }
+    }
+
+    if (token !== moodRequestToken) return [];
+    const deduped = dedupeSongs(collected).slice(0, 20);
+    state.moodCategories = state.moodCategories || {};
+    state.moodCategories[target.id] = deduped;
+    if (deduped.length) rememberSongs(deduped);
+    state.moodLoading = false;
+    if (state.route?.name === 'home') renderCurrentRoute();
+    return deduped;
+  } catch (err) {
+    if (token === moodRequestToken) {
+      state.moodLoading = false;
+      if (state.route?.name === 'home') renderCurrentRoute();
+    }
+    return [];
+  }
+}
+

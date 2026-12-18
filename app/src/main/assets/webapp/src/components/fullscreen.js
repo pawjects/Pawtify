@@ -14,6 +14,7 @@ import { refreshPlaybackUI } from './playerBar.js';
 import { renderLyricsViewHTML, renderLyricsBodyContent, attachLyricsScrollerListeners } from './lyrics.js';
 import { fetchLyricsForSong, syncLyricsWithPlayback } from '../services/lyricsService.js';
 import { extractDominantColor } from '../utils/colorExtractor.js';
+import { setDirectPlaybackRate } from '../services/audioEngine.js';
 
 let gesturesInitialized = false;
 let touchStartY = 0;
@@ -285,7 +286,7 @@ export function renderFullscreenPlayer(force = false) {
            </button>
          </div>
 
-         <!-- Dynamic MD3 Morphing Segmented Button Row: Speed, Lyrics, Queue -->
+         <!-- Dynamic MD3 Morphing Segmented Button Row: Speed, Lyrics, Queue, Radio -->
          <div class="fs-pills-row ${isLyricsActive ? 'lyrics-active' : ''}">
            <button class="fs-pill-btn fs-pill-speed" data-action="toggle-speed" type="button" aria-label="Playback speed">
              <span class="material-symbols-rounded">speed</span>
@@ -298,6 +299,10 @@ export function renderFullscreenPlayer(force = false) {
            <button class="fs-pill-btn fs-pill-queue ${state.queuePanel ? 'active' : ''}" data-action="open-queue" type="button" aria-label="Queue">
              <span class="material-symbols-rounded">queue_music</span>
              <span>Queue</span>
+           </button>
+           <button class="fs-pill-btn fs-pill-radio" data-action="start-song-radio" type="button" aria-label="Start track radio">
+             <span class="material-symbols-rounded">radio</span>
+             <span>Radio</span>
            </button>
          </div>
 
@@ -544,6 +549,7 @@ export function togglePlaybackSpeed() {
   const nextSpeed = speeds[(currentIdx + 1) % speeds.length];
   state.playbackRate = nextSpeed;
 
+  setDirectPlaybackRate(nextSpeed);
   if (globals.ytPlayer && typeof globals.ytPlayer.setPlaybackRate === 'function') {
     try {
       globals.ytPlayer.setPlaybackRate(nextSpeed);

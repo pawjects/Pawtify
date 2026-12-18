@@ -53,6 +53,9 @@ export const STORAGE = {
   SAVED_ALBUMS: 'pawtify-saved-albums',
   USER_NAME: 'pawtify-user-name',
   AUDIO_QUALITY: 'pawtify-audio-quality',
+  EQ_PRESET: 'pawtify-eq-preset',
+  EQ_GAINS: 'pawtify-eq-gains',
+  GAPLESS: 'pawtify-gapless',
 };
 
 export function applyTheme(mode) {
@@ -277,6 +280,19 @@ Object.assign(state, {
   artistProfile: null,
   queuePanel: false,
   videoVisible: false,
+  usingDirectAudio: false,
+  preloadedSongId: null,
+  eqPreset: loadJSON(STORAGE.EQ_PRESET, 'flat') || 'flat',
+  eqGains: loadJSON(STORAGE.EQ_GAINS, [0, 0, 0, 0, 0]),
+  gaplessPreload: loadJSON(STORAGE.GAPLESS, true) !== false,
+  homeMood: 'for-you',
+  moodCategories: {},
+  moodLoading: false,
+  searchUrlImport: null,
+  searchUrlImporting: false,
+  searchUrlError: '',
+  importPlaylistLoading: false,
+  importPlaylistError: '',
 });
 
 export async function initApp() {
