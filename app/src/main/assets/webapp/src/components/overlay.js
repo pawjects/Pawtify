@@ -3,6 +3,12 @@ import { overlayRoot } from '../config/dom.js';
 import { escapeHTML, formatTime, getOptimizedArtwork } from '../utils/utils.js';
 import { getSongById } from '../core/details.js';
 import { getExactAudioQuality } from '../services/youtube.js';
+import {
+  EQ_BANDS,
+  EQ_PRESETS,
+  getCurrentEQPreset,
+  getCurrentEQGains,
+} from '../services/audioEngine.js';
 
 export function renderOverlay() {
   if (!overlayRoot) return;
@@ -151,6 +157,113 @@ export function renderOverlay() {
              </div>
              <button class="btn btn-primary" type="submit">Create Playlist</button>
            </form>
+         </article>
+       </section>
+     `;
+    return;
+  }
+
+  if (state.modal.type === 'importUrl') {
+    const prefill = state.modal.url || '';
+    const loading = Boolean(state.importPlaylistLoading);
+    const errMsg = state.importPlaylistError || '';
+    overlayRoot.innerHTML = `
+       <section class="overlay" data-action="dismiss-overlay">
+         <article class="modal modal-import-url">
+           <header class="modal-head">
+             <div style="display:flex; align-items:center; gap:10px;">
+               <span class="material-symbols-rounded" style="color:var(--green, #1db954); font-size:1.35rem;">link</span>
+               <h2 class="modal-title" style="margin:0;">Import Playlist URL</h2>
+             </div>
+             <button class="icon-btn" data-action="close-modal" type="button" aria-label="Close" style="width:32px; height:32px; border-radius:999px;">
+               <span class="material-symbols-rounded">close</span>
+             </button>
+           </header>
+           <form id="import-url-form" class="modal-body">
+             <p class="import-url-desc">Paste a public YouTube or Spotify playlist, album, or track link to save its matched tracks into your library.</p>
+             <div class="form-row">
+               <label class="form-label" for="import-playlist-url">Playlist or Track URL</label>
+               <input class="text-input" id="import-playlist-url" name="playlistUrl" type="url" required placeholder="https://open.spotify.com/playlist/... or youtube.com/playlist?list=..." value="${escapeHTML(prefill)}" ${loading ? 'disabled' : ''} autofocus />
+             </div>
+             <div class="form-row">
+               <label class="form-label" for="import-playlist-name">Custom Playlist Name <span style="opacity:0.6; font-weight:500;">(Optional)</span></label>
+               <input class="text-input" id="import-playlist-name" name="customName" type="text" placeholder="Keep original title" maxlength="60" ${loading ? 'disabled' : ''} />
+             </div>
+             ${errMsg ? `<div class="import-url-error" role="alert"><span class="material-symbols-rounded">error</span><span>${escapeHTML(errMsg)}</span></div>` : ''}
+             <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:4px;">
+               <button class="btn btn-soft" data-action="close-modal" type="button" ${loading ? 'disabled' : ''}>Cancel</button>
+               <button class="btn btn-primary" type="submit" ${loading ? 'disabled' : ''}>
+                 ${loading ? '<span class="material-symbols-rounded play-loading-spinner">progress_activity</span><span>Importing...</span>' : '<span class="material-symbols-rounded">playlist_add</span><span>Import Playlist</span>'}
+               </button>
+             </div>
+           </form>
+         </article>
+       </section>
+     `;
+    return;
+  }
+
+  if (state.modal.type === 'equalizer') {
+    const activePreset = getCurrentEQPreset();
+    const gains = getCurrentEQGains();
+    const gapless = state.gaplessPreload !== false;
+    overlayRoot.innerHTML = `
+       <section class="overlay" data-action="dismiss-overlay">
+         <article class="modal modal-equalizer">
+           <header class="modal-head">
+             <div style="display:flex; align-items:center; gap:10px;">
+               <span class="material-symbols-rounded" style="color:var(--green, #1db954); font-size:1.35rem;">equalizer</span>
+               <div>
+                 <h2 class="modal-title" style="margin:0;">Audio Equalizer</h2>
+                 <span style="font-size:0.75rem; color:var(--muted);">5-Band Web Audio &bull; ${escapeHTML(EQ_PRESETS[activePreset]?.label || 'Custom')}</span>
+               </div>
+             </div>
+             <button class="icon-btn" data-action="close-modal" type="button" aria-label="Close" style="width:32px; height:32px; border-radius:999px;">
+               <span class="material-symbols-rounded">close</span>
+             </button>
+           </header>
+           <div class="modal-body">
+             <div class="eq-presets-grid" role="radiogroup" aria-label="Equalizer presets">
+               ${Object.values(EQ_PRESETS).map((preset) => `
+                 <button class="eq-preset-chip ${activePreset === preset.id ? 'active' : ''}" data-action="set-eq-preset" data-preset="${escapeHTML(preset.id)}" type="button" role="radio" aria-checked="${activePreset === preset.id}">
+                   ${escapeHTML(preset.label)}
+                 </button>
+               `).join('')}
+               ${activePreset === 'custom' ? `<span class="eq-preset-chip active eq-preset-custom">Custom</span>` : ''}
+             </div>
+
+             <div class="eq-bands-list">
+               ${EQ_BANDS.map((band, idx) => {
+                 const val = Math.round((gains[idx] || 0) * 10) / 10;
+                 const signed = val > 0 ? `+${val}` : `${val}`;
+                 return `
+                   <div class="eq-band-row">
+                     <div class="eq-band-meta">
+                       <span class="eq-band-freq">${escapeHTML(band.label)}</span>
+                       <span class="eq-band-name">${escapeHTML(band.name)}</span>
+                     </div>
+                     <input class="eq-band-slider" type="range" min="-12" max="12" step="1" value="${val}" data-band="${idx}" aria-label="${escapeHTML(band.name)} (${escapeHTML(band.label)})" />
+                     <span class="eq-band-val tabular-nums" id="eq-val-${idx}">${signed} dB</span>
+                   </div>
+                 `;
+               }).join('')}
+             </div>
+
+             <div class="eq-gapless-row">
+               <div>
+                 <div class="settings-flat-label">Gapless Preloading</div>
+                 <div class="settings-flat-desc">Pre-buffer next queue track for smooth handoff</div>
+               </div>
+               <button class="md3-switch ${gapless ? 'active' : ''}" data-action="toggle-gapless" type="button" role="switch" aria-checked="${gapless ? 'true' : 'false'}" aria-label="Toggle Gapless Preloading">
+                 <span class="md3-switch-thumb"></span>
+               </button>
+             </div>
+
+             <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:4px;">
+               <button class="btn btn-soft btn-sm" data-action="set-eq-preset" data-preset="flat" type="button">Reset Flat</button>
+               <button class="btn btn-primary btn-sm" data-action="close-modal" type="button">Done</button>
+             </div>
+           </div>
          </article>
        </section>
      `;
@@ -411,6 +524,30 @@ export function renderOverlay() {
                       <button class="btn btn-soft you-setting-btn ${state.repeatMode === 'all' ? 'active' : ''}" data-action="set-repeat" data-mode="all" type="button">All</button>
                       <button class="btn btn-soft you-setting-btn ${state.repeatMode === 'one' ? 'active' : ''}" data-action="set-repeat" data-mode="one" type="button">1 Track</button>
                     </div>
+                  </div>
+
+                  <div class="you-setting-divider"></div>
+
+                  <div class="you-setting-row">
+                    <div class="you-setting-info">
+                      <div class="you-setting-label">Gapless Preloading</div>
+                      <div class="you-setting-desc">Buffer next audio track early for seamless playback.</div>
+                    </div>
+                    <button class="md3-switch ${state.gaplessPreload !== false ? 'active' : ''}" data-action="toggle-gapless" type="button" role="switch" aria-checked="${state.gaplessPreload !== false ? 'true' : 'false'}" aria-label="Toggle Gapless Preloading">
+                      <span class="md3-switch-thumb"></span>
+                    </button>
+                  </div>
+
+                  <div class="you-setting-divider"></div>
+
+                  <div class="you-setting-row">
+                    <div class="you-setting-info">
+                      <div class="you-setting-label">5-Band Equalizer</div>
+                      <div class="you-setting-desc">Active profile: ${escapeHTML(EQ_PRESETS[getCurrentEQPreset()]?.label || 'Custom')}</div>
+                    </div>
+                    <button class="btn btn-soft you-setting-btn" data-action="open-equalizer" type="button">
+                      <span class="material-symbols-rounded">equalizer</span> Configure
+                    </button>
                   </div>
 
                   <div class="you-setting-divider"></div>

@@ -5,6 +5,7 @@ import {
 } from './components.js';
 import { escapeHTML } from '../utils/utils.js';
 import { getSongById } from '../core/details.js';
+import { HOME_MOODS } from '../services/dataLoader.js';
 
 export function getGreeting() {
   const hour = new Date().getHours();
@@ -23,6 +24,9 @@ export function renderHomePage() {
     : [];
   const categories = state.feedCategories || [];
   const heavySong = state.recentlyPlayed?.[0] ? getSongById(state.recentlyPlayed[0]) : null;
+  const activeMoodId = state.homeMood || 'for-you';
+  const activeMoodMeta = HOME_MOODS.find((m) => m.id === activeMoodId) || HOME_MOODS[0];
+  const moodSongs = activeMoodId !== 'for-you' ? (state.moodCategories?.[activeMoodId] || []) : [];
 
   const topFourCards = [
     {
@@ -85,7 +89,39 @@ export function renderHomePage() {
     })
     .join('');
 
+  const moodChipsHTML = `
+    <div class="home-mood-chips-row" role="tablist" aria-label="Mood mixes">
+      ${HOME_MOODS.map((mood) => `
+        <button class="home-mood-chip ${activeMoodId === mood.id ? 'active' : ''}" data-action="set-home-mood" data-mood="${escapeHTML(mood.id)}" type="button" role="tab" aria-selected="${activeMoodId === mood.id}">
+          <span class="material-symbols-rounded">${mood.icon}</span>
+          <span>${escapeHTML(mood.label)}</span>
+        </button>
+      `).join('')}
+    </div>
+  `;
+
   let sectionsHTML = '';
+
+  if (activeMoodId !== 'for-you') {
+    sectionsHTML += `
+      <section class="home-section home-mood-section">
+        <div class="home-section-head">
+          <h2 class="home-section-title">${escapeHTML(activeMoodMeta.label)} Mix</h2>
+          ${moodSongs.length ? `
+            <button class="btn btn-soft btn-sm home-mood-play-btn" data-action="play-mood-mix" data-mood="${escapeHTML(activeMoodMeta.id)}" type="button">
+              <span class="material-symbols-rounded">play_arrow</span>
+              <span>Play Mix</span>
+            </button>
+          ` : ''}
+        </div>
+        <div class="home-scroll">
+          ${state.moodLoading && !moodSongs.length
+            ? Array(6).fill('').map(() => renderHomeScrollSkeleton()).join('')
+            : moodSongs.map((s, i) => renderHomeScrollCard(s, i, `mood-${activeMoodMeta.id}`)).join('')}
+        </div>
+      </section>
+    `;
+  }
 
   if (rec.length) {
     sectionsHTML += `
@@ -151,7 +187,10 @@ export function renderHomePage() {
         ${compactGridHTML}
       </div>
 
+      ${moodChipsHTML}
+
       ${sectionsHTML}
     </section>
   `;
 }
+

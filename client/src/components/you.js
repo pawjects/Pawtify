@@ -3,6 +3,7 @@ import {
   escapeHTML,
   isAppInstalled,
 } from '../utils/utils.js';
+import { EQ_PRESETS, getCurrentEQPreset } from '../services/audioEngine.js';
 
 function getThemeLabel(mode) {
   if (mode === 'light') return 'Light';
@@ -206,6 +207,26 @@ export function renderSettingsSections() {
           </button>
         </div>
 
+        <div class="settings-flat-row">
+          <div class="settings-flat-info">
+            <div class="settings-flat-label">Gapless Preloading</div>
+            <div class="settings-flat-desc">Buffer upcoming audio tracks early for seamless transitions</div>
+          </div>
+          <button class="md3-switch ${state.gaplessPreload !== false ? 'active' : ''}" data-action="toggle-gapless" type="button" role="switch" aria-checked="${state.gaplessPreload !== false ? 'true' : 'false'}" aria-label="Toggle Gapless Preloading">
+            <span class="md3-switch-thumb"></span>
+          </button>
+        </div>
+
+        <div class="settings-flat-row">
+          <div class="settings-flat-info">
+            <div class="settings-flat-label">5-Band Equalizer</div>
+            <div class="settings-flat-desc">Active profile: ${escapeHTML(EQ_PRESETS[getCurrentEQPreset()]?.label || 'Custom')}</div>
+          </div>
+          <button class="btn btn-soft btn-sm" data-action="open-equalizer" type="button">
+            <span class="material-symbols-rounded">equalizer</span> Configure
+          </button>
+        </div>
+
         <div class="settings-flat-row settings-row-stack">
           <div class="settings-flat-info">
             <div class="settings-flat-label">Audio Quality</div>
@@ -235,6 +256,16 @@ export function renderSettingsSections() {
           </button>
         </div>
         ` : ''}
+
+        <div class="settings-flat-row">
+          <div class="settings-flat-info">
+            <div class="settings-flat-label">Import from YouTube / Spotify</div>
+            <div class="settings-flat-desc">Paste a public playlist, album, or track URL</div>
+          </div>
+          <button class="btn btn-soft btn-sm" data-action="open-import-url-modal" type="button">
+            <span class="material-symbols-rounded">link</span> Import URL
+          </button>
+        </div>
 
         <div class="settings-flat-row">
           <div class="settings-flat-info">

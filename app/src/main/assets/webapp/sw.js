@@ -1,8 +1,8 @@
 /* =============================================
-   Pawtify Service Worker v4.0.0-m3e
+   Pawtify Service Worker v4.1.0-m3e
    Seamless Lifecycle & Network-First Scripts & HTML Caching
    ============================================= */
-const CACHE_VERSION = 'v4.0.0-m3e';
+const CACHE_VERSION = 'v4.1.0-m3e';
 const CACHE_NAME = `pawtify-app-shell-${CACHE_VERSION}`;
 const DYNAMIC_CACHE = `pawtify-dynamic-${CACHE_VERSION}`;
 const API_CACHE = `pawtify-api-${CACHE_VERSION}`;
@@ -13,8 +13,8 @@ const CURRENT_CACHES = [CACHE_NAME, DYNAMIC_CACHE, API_CACHE, MEDIA_CACHE];
 const ASSETS = [
   '/',
   '/index.html',
-  '/styles.css?v=4.0.0-m3e',
-  '/src/main.js?v=4.0.0-m3e',
+  '/styles.css?v=4.1.0-m3e',
+  '/src/main.js?v=4.1.0-m3e',
   '/manifest.webmanifest',
   '/assets/pawtify.png',
   '/assets/icon-192.png',
@@ -67,12 +67,17 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
 
+  // 0. Streaming Range requests & Playlist URL imports must go directly to network (no SW buffering/caching)
+  if (url.pathname.startsWith('/api/stream') || url.pathname.startsWith('/api/import-playlist')) {
+    return;
+  }
+
   // 1. API Calls (Search, recommendations, etc.) -> Network First, fallback to Cache
   if (url.pathname.startsWith('/api/')) {
     event.respondWith(
       fetch(event.request)
         .then((response) => {
-          if (response.ok) {
+          if (response.ok && response.status === 200) {
             const clone = response.clone();
             caches
               .open(API_CACHE)

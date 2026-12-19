@@ -74,7 +74,7 @@ import {
   reorderQueue,
   shuffleQueue,
 } from '../components/queuePanel.js';
-import { loadTrendingSongs } from '../services/dataLoader.js';
+import { loadTrendingSongs, loadMoodMix, HOME_MOODS } from '../services/dataLoader.js';
 import { openTrackMenu, closeTrackMenu } from '../components/trackMenu.js';
 import { runSearch } from '../services/search.js';
 import {
@@ -82,7 +82,14 @@ import {
   searchAlbums,
   fetchPlaylistDetails,
   fetchSearchSuggestions,
+  importPlaylistFromUrl,
 } from '../services/apiMapping.js';
+import {
+  setEQPreset,
+  setEQBandGain,
+  preloadNextDirectTrack,
+  EQ_PRESETS,
+} from '../services/audioEngine.js';
 import {
   updateSearchPageUI,
   updateSearchDynamicUI,
@@ -710,7 +717,89 @@ export function bindGlobalEvents() {
       if (action === 'open-equalizer') {
         event.preventDefault();
         closePlayerMoreSheet();
-        showToast('Equalizer: Flat / Normal profile active');
+        openModal({ type: 'equalizer' });
+        return;
+      }
+      if (action === 'set-eq-preset') {
+        event.preventDefault();
+        const presetId = actionNode.dataset.preset || 'flat';
+        setEQPreset(presetId);
+        renderOverlay();
+        if (state.route.name === 'settings' || state.route.name === 'you') {
+          renderCurrentRoute();
+        }
+        showToast(`Equalizer: ${EQ_PRESETS[presetId]?.label || presetId}`);
+        return;
+      }
+      if (action === 'toggle-gapless') {
+        event.preventDefault();
+        state.gaplessPreload = state.gaplessPreload === false;
+        saveJSON(STORAGE.GAPLESS, state.gaplessPreload);
+        if (state.gaplessPreload) {
+          preloadNextDirectTrack();
+        }
+        renderOverlay();
+        if (state.route.name === 'settings' || state.route.name === 'you') {
+          renderCurrentRoute();
+        }
+        showToast(state.gaplessPreload ? 'Gapless preloading enabled' : 'Gapless preloading off');
+        return;
+      }
+      if (action === 'open-import-url-modal') {
+        event.preventDefault();
+        state.importPlaylistError = '';
+        state.importPlaylistLoading = false;
+        openModal({ type: 'importUrl', url: actionNode.dataset.url || '' });
+        return;
+      }
+      if (action === 'play-imported-search-playlist') {
+        event.preventDefault();
+        const imp = state.searchUrlImport;
+        if (imp && imp.songs?.length) {
+          state.queueContext = imp.playlist?.name || 'Imported Playlist';
+          await play(imp.songs[0], imp.songs, true, { appendAutoplay: true });
+        }
+        return;
+      }
+      if (action === 'save-imported-search-playlist') {
+        event.preventDefault();
+        const imp = state.searchUrlImport;
+        if (imp && imp.songs?.length) {
+          const newId = `playlist-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+          const newPlaylist = {
+            id: newId,
+            name: imp.playlist?.name || 'Imported Playlist',
+            uploaderName: imp.playlist?.uploaderName || 'You',
+            coverUrl: imp.playlist?.coverUrl || imp.songs[0]?.coverUrl || '/assets/pawtify.png',
+            songs: dedupeSongs(imp.songs.map((s) => ({ ...s, addedAt: Date.now() }))),
+          };
+          rememberSongs(newPlaylist.songs);
+          state.playlists = [...(state.playlists || []), newPlaylist];
+          saveJSON(STORAGE.PLAYLISTS, state.playlists);
+          seedCatalog();
+          renderSidebarPlaylists();
+          showToast(`Saved "${newPlaylist.name}" (${newPlaylist.songs.length} tracks)`);
+          navigate(`/playlist/${newId}`);
+        }
+        return;
+      }
+      if (action === 'set-home-mood') {
+        event.preventDefault();
+        const moodId = actionNode.dataset.mood || 'for-you';
+        await loadMoodMix(moodId);
+        return;
+      }
+      if (action === 'play-mood-mix') {
+        event.preventDefault();
+        const moodId = actionNode.dataset.mood || state.homeMood || 'focus';
+        const moodMeta = HOME_MOODS.find((m) => m.id === moodId);
+        const songs = await loadMoodMix(moodId);
+        if (songs && songs.length > 0) {
+          state.queueContext = `${moodMeta?.label || 'Mood'} Mix`;
+          await play(songs[0], songs, true, { appendAutoplay: true });
+        } else {
+          showToast('Loading tracks for this mood mix...');
+        }
         return;
       }
       if (action === 'set-home-filter') {
@@ -1606,11 +1695,25 @@ export function bindGlobalEvents() {
         target.style.background = `linear-gradient(90deg, var(--md-sys-color-primary) 0%, var(--md-sys-color-primary) ${pct}%, var(--md-sys-color-surface-container-highest) ${pct}%)`;
       }
     }
+    if (target.classList && target.classList.contains('eq-band-slider')) {
+      const bandIdx = parseInt(target.dataset.band, 10);
+      const dbVal = Number.parseFloat(target.value);
+      if (!Number.isNaN(bandIdx) && !Number.isNaN(dbVal)) {
+        setEQBandGain(bandIdx, dbVal);
+        const lbl = document.getElementById(`eq-val-${bandIdx}`);
+        if (lbl) lbl.textContent = `${dbVal > 0 ? '+' : ''}${dbVal} dB`;
+      }
+    }
   });
 
   document.addEventListener('change', (event) => {
     const target = event.target;
-    if (target.id === 'seekbar' || target.id === 'fs-seekbar') {
+    if (target.classList && target.classList.contains('eq-band-slider')) {
+      renderOverlay();
+      if (state.route.name === 'settings' || state.route.name === 'you') {
+        renderCurrentRoute();
+      }
+    } else if (target.id === 'seekbar' || target.id === 'fs-seekbar') {
       state.isSeeking = false;
       const nextTime = Number.parseFloat(target.value);
       if (!Number.isNaN(nextTime)) seekTo(nextTime);
@@ -1642,8 +1745,52 @@ export function bindGlobalEvents() {
   document.addEventListener('pointerup', endSeeking);
   document.addEventListener('touchend', endSeeking);
 
-  document.addEventListener('submit', (event) => {
+  document.addEventListener('submit', async (event) => {
     const form = event.target;
+    if (form.id === 'import-url-form') {
+      event.preventDefault();
+      const urlInput = form.querySelector("input[name='playlistUrl']");
+      const nameInput = form.querySelector("input[name='customName']");
+      const url = (urlInput?.value || '').trim();
+      const customName = (nameInput?.value || '').trim();
+      if (!url) return;
+
+      state.importPlaylistLoading = true;
+      state.importPlaylistError = '';
+      renderOverlay();
+
+      try {
+        const imported = await importPlaylistFromUrl(url);
+        const tracks = imported.songs || [];
+        if (!tracks.length) {
+          throw new Error('No playable tracks could be matched from that URL.');
+        }
+        const newId = `playlist-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+        const playlistName = customName || imported.playlist?.name || 'Imported Playlist';
+        const newPlaylist = {
+          id: newId,
+          name: playlistName,
+          uploaderName: imported.playlist?.uploaderName || 'You',
+          coverUrl: imported.playlist?.coverUrl || tracks[0]?.coverUrl || '/assets/pawtify.png',
+          songs: dedupeSongs(tracks.map((s) => ({ ...s, addedAt: Date.now() }))),
+        };
+        rememberSongs(newPlaylist.songs);
+        state.playlists = [...(state.playlists || []), newPlaylist];
+        saveJSON(STORAGE.PLAYLISTS, state.playlists);
+        seedCatalog();
+        state.importPlaylistLoading = false;
+        state.importPlaylistError = '';
+        closeModal();
+        renderSidebarPlaylists();
+        showToast(`Imported "${playlistName}" (${newPlaylist.songs.length} tracks)`);
+        navigate(`/playlist/${newId}`);
+      } catch (err) {
+        state.importPlaylistLoading = false;
+        state.importPlaylistError = err.message || 'Could not import this playlist URL.';
+        renderOverlay();
+      }
+      return;
+    }
     if (form.id === 'save-name-form') {
       event.preventDefault();
       const input = form.querySelector("input[name='userName']");
